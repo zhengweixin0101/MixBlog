@@ -1,15 +1,43 @@
 <script setup>
 defineProps({
   post: { type: Object, required: true },
+  skeleton: { type: Boolean, default: false },
+  lines: { type: Number, default: 2 },
 })
 </script>
 
 <template>
   <article
     :data-post-id="post.slug"
-    class="card-base bg-surface transition-all duration-base hover:shadow-md hover:border-accent-line"
+    class="card-base bg-surface transition-all duration-base"
+    :class="skeleton ? '' : 'hover:shadow-md hover:border-accent-line'"
+    :aria-hidden="skeleton || undefined"
   >
+    <!-- 骨架态 -->
+    <div v-if="skeleton" class="block p-4">
+      <div class="flex h-[25px] items-center">
+        <div class="skeleton h-[18px] w-3/5 rounded"></div>
+      </div>
+      <div v-if="lines === 2" class="mt-2.5 flex h-[45.5px] flex-col justify-between py-[3.5px]">
+        <div class="skeleton h-[13px] w-full rounded"></div>
+        <div class="skeleton h-[13px] w-4/5 rounded"></div>
+      </div>
+      <div v-else-if="lines === 3" class="mt-2.5 flex h-[68.25px] flex-col justify-between py-[3.5px]">
+        <div class="skeleton h-[13px] w-full rounded"></div>
+        <div class="skeleton h-[13px] w-4/5 rounded"></div>
+        <div class="skeleton h-[13px] w-3/5 rounded"></div>
+      </div>
+      <div v-else class="mt-2.5 flex h-[22.75px] items-center">
+        <div class="skeleton h-[13px] w-3/4 rounded"></div>
+      </div>
+      <div class="mt-3.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-dashed border-line pt-2.5">
+        <div class="skeleton h-[14px] w-24 rounded"></div>
+        <div class="skeleton h-[14px] w-14 rounded"></div>
+      </div>
+    </div>
+
     <NuxtLink
+      v-else
       :to="`/posts/${post.slug}`"
       class="block p-4 no-underline cursor-pointer"
     >

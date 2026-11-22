@@ -2,16 +2,27 @@
 import { ref, computed, watch, nextTick } from '#imports'
 import { siteConfig } from '@/siteConfig/main.js'
 import { usePostsMasonry } from '@/composables/usePostsMasonry'
+import { useSkeletonMinDuration } from '@/composables/useSkeletonMinDuration'
 
 usePageMeta('文章', `${siteConfig.description}`, '/posts', '文章,列表,posts,list')
 
 const searchTerm = ref('')
 const selectedTag = ref('')
 
-const { data: postsRaw } = await useAsyncData('posts-list', () =>
+// 首屏仍走 SSR；
+// SPA 跳转不 await，setup 保持同步、导航不等待请求，lazy 让数据从空开始，期间显示骨架。
+const { data: postsRaw, status } = useAsyncData('posts-list', () =>
   $fetch(`${siteConfig.apiUrl}/api/articles`),
-  { server: true }
+  { server: true, lazy: true }
 )
+
+const dataReady = computed(() => {
+  if (status.value === 'error') return true
+  if (status.value === 'pending') return false
+  return postsRaw.value != null
+})
+const skeletonMinElapsed = useSkeletonMinDuration(dataReady)
+const loading = computed(() => !dataReady.value || !skeletonMinElapsed.value)
 
 const posts = computed(() => postsRaw.value?.data || [])
 
@@ -81,8 +92,12 @@ const filteredPosts = computed(() => {
     .sort((a, b) => new Date(b.date) - new Date(a.date))
 })
 
+// 骨架期间喂给同一个瀑布流引擎的占位项；等真实数据到位后无缝切回 filteredPosts
+const skeletonPosts = [3, 2, 3, 1, 2, 3, 1, 2].map((lines, i) => ({ slug: `__skeleton_${i}`, lines }))
+const masonrySource = computed(() => loading.value ? skeletonPosts : filteredPosts.value)
+
 // 双列瀑布流
-const { setListEl, columns, twoCols } = usePostsMasonry(filteredPosts)
+const { setListEl, columns, twoCols } = usePostsMasonry(masonrySource)
 let searchRevealClearTimer = null
 
 watch(searchTerm, async () => {
@@ -127,11 +142,12 @@ watch(searchTerm, async () => {
         一些奇思妙想的文章。
       </p>
 
-      <div data-fade>
-        <div class="relative mt-6 sm:mt-8 w-full">
+      <div>
+        <div data-fade class="relative mt-6 sm:mt-8 w-full">
           <AppIcon name="search" class="absolute left-4 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
           <input
             v-model="searchTerm"
+            :disabled="loading"
             placeholder="Search..."
             type="text"
             id="search"
@@ -139,12 +155,17 @@ watch(searchTerm, async () => {
                   border border-line hover:border-line-field
                   focus:border-accent-line focus-visible:field-ring
                   transition-all duration-base
-                  text-ink placeholder-ink-subtle outline-none"
+                  text-ink placeholder-ink-subtle outline-none
+                  disabled:cursor-not-allowed"
           />
         </div>
 
-        <div class="mt-4 flex flex-wrap items-baseline justify-start gap-2 text-sm text-ink-muted transition-colors duration-base">
+        <div :key="loading" data-fade class="mt-4 flex flex-wrap items-center justify-start gap-2 text-sm text-ink-muted transition-colors duration-base">
           <span class="font-bold">Tag:</span>
+          <template v-if="loading">
+            <div v-for="(w, i) in ['w-10', 'w-10', 'w-10', 'w-16', 'w-10', 'w-13', 'w-10', 'w-10']" :key="i" class="skeleton h-5 rounded-full" :class="w"></div>
+          </template>
+          <template v-else>
           <button
             v-for="tag in allTags"
             :key="tag"
@@ -157,12 +178,12 @@ watch(searchTerm, async () => {
           >
             {{ tag }}
           </button>
+          </template>
         </div>
       </div>
 
-      <div data-fade>
-        <!-- 整体换页容器 -->
-        <div ref="panelWrap" class="panel-wrap">
+      <div ref="panelWrap" class="panel-wrap">
+        <div :key="loading" data-fade>
           <Transition
             name="panel"
             @before-leave="onBeforeLeave"
@@ -182,14 +203,16 @@ watch(searchTerm, async () => {
                     v-for="post in colPosts"
                     :key="post.slug"
                     :post="post"
+                    :skeleton="loading"
+                    :lines="post.lines || 2"
                   />
                 </div>
               </div>
 
               <!-- 移动端单列 -->
               <ul v-else class="grid grid-cols-1 gap-4 list-none">
-                <li v-for="post in filteredPosts" :key="post.slug">
-                  <PostCard :post="post" />
+                <li v-for="post in masonrySource" :key="post.slug">
+                  <PostCard :post="post" :skeleton="loading" :lines="post.lines || 2" />
                 </li>
               </ul>
 

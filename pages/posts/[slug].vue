@@ -4,6 +4,7 @@ import { useNotification } from '~/composables/useNotification'
 import { useShareDialog } from '~/composables/useShareDialog'
 import { useUmami } from '~/composables/useUmami'
 import { useHeaderVisibility } from '~/composables/useHeaderVisibility'
+import { useSkeletonMinDuration } from '~/composables/useSkeletonMinDuration'
 import { marked } from 'marked'
 import dayjs from 'dayjs'
 
@@ -50,13 +51,25 @@ let twikooPollTimer = null
 let twikooPollResolve = null
 
 // 获取文章
-const { data: rawPostData, error } = await useAsyncData(
+const asyncDataPromise = useAsyncData(
   `post-${route.params.slug}`,
   () => $fetch(`${siteConfig.apiUrl}/api/articles/${route.params.slug}`),
-  { server: true }
+  { server: true, lazy: true }
 )
 
-const notFound = computed(() => error.value || !rawPostData.value?.success)
+// 服务端必须等数据落定
+// 客户端不 await —— SPA 跳转立即渲染骨架，数据后台到达后再切换
+if (import.meta.server) {
+  await asyncDataPromise
+}
+
+const { data: rawPostData, error } = asyncDataPromise
+
+const dataReady = computed(() => error.value || rawPostData.value != null)
+const skeletonMinElapsed = useSkeletonMinDuration(dataReady)
+
+const loading = computed(() => !dataReady.value || !skeletonMinElapsed.value)
+const notFound = computed(() => error.value || (dataReady.value && !rawPostData.value?.success))
 
 // 解析响应数据
 if (import.meta.server) {
@@ -284,6 +297,7 @@ function enhanceLinks(html) {
 
 // 解析文章
 watch([rawPostData, error], () => {
+  if (!dataReady.value) return
   if (notFound.value) {
     post.value = {
       content: '',
@@ -364,6 +378,9 @@ function applyClientEnhancements(retries = 0) {
 
 // head
 useHead(() => {
+  if (!dataReady.value) {
+    return { titleTemplate: siteConfig.title }
+  }
   const title = post.value.frontmatter.title || '无标题文章'
   const description = post.value.frontmatter.description || `${siteConfig.author.name} 的文章`
   const keywords = Array.isArray(post.value.frontmatter.tags) ? post.value.frontmatter.tags.join(',') : post.value.frontmatter.tags || ''
@@ -691,6 +708,68 @@ async function copyArticleLink() {
       <h1 data-fade class="mt-8 text-3xl sm:text-5xl font-display font-semibold tracking-tight text-ink">未找到文章!</h1>
       <div data-fade class="mt-10 flex flex-row items-center justify-center gap-4">
         <BackLink to="/posts" text="← 返回列表" />
+      </div>
+    </div>
+
+    <div v-else-if="loading" aria-busy="true" class="select-none">
+      <div data-fade class="py-6">
+        <!-- 标题条 -->
+        <div class="mt-40 h-[42px] w-3/4 max-w-[680px] rounded skeleton"></div>
+        <!-- 信息条 -->
+        <div class="mt-4 pb-4 flex flex-col gap-2" style="border-bottom: 2px solid rgba(153, 153, 153, 0.4);">
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="h-3.5 w-24 rounded skeleton"></div>
+            <div class="h-3.5 w-20 rounded skeleton"></div>
+            <div class="h-3.5 w-24 rounded skeleton"></div>
+            <div class="h-3.5 w-24 rounded skeleton"></div>
+            <div class="h-3.5 w-20 rounded skeleton"></div>
+          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="h-3.5 w-38 rounded skeleton"></div>
+            <div class="h-3.5 w-38 rounded skeleton"></div>
+          </div>
+          <div class="flex items-center gap-2">
+            <div class="h-[21px] w-14 rounded-full skeleton"></div>
+            <div class="h-[21px] w-12 rounded-full skeleton"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex lg:gap-8 px-2 flex-col md:flex-row max-w-full">
+        <section data-fade class="flex-1 min-w-0 max-w-full">
+          <!-- 段落 -->
+          <div class="h-4 w-full rounded skeleton"></div>
+          <div class="h-4 w-full rounded skeleton mt-[13px]"></div>
+          <div class="h-4 w-5/6 rounded skeleton mt-[13px]"></div>
+          <div class="h-4 w-full rounded skeleton mt-[27px]"></div>
+          <div class="h-4 w-11/12 rounded skeleton mt-[13px]"></div>
+          <!-- 图片位 -->
+          <div class="mt-5 h-[300px] [border-radius:14px] skeleton"></div>
+          <div class="mt-5 h-4 w-full rounded skeleton"></div>
+          <div class="h-4 w-4/5 rounded skeleton mt-[13px]"></div>
+          <div class="mt-[27px] h-4 w-full rounded skeleton"></div>
+          <div class="h-4 w-1/2 rounded skeleton mt-[13px]"></div>
+        </section>
+        <!-- 目录占位 -->
+        <div data-fade class="toc-sticky sticky flex-shrink-0 hidden md:block self-start" :class="headerHidden ? 'top-8' : 'top-24'">
+          <div>
+            <div class="hidden lg:block w-60 p-4 card-base bg-surface">
+              <div class="h-5 w-12 rounded skeleton mb-3"></div>
+              <ul class="list-none p-0 m-0 mt-1">
+                <li class="mb-1"><div class="ml-3 h-[17px] w-[68%] rounded skeleton"></div></li>
+                <li class="mb-1"><div class="ml-6 h-[17px] w-[58%] rounded skeleton"></div></li>
+                <li class="mb-1"><div class="ml-6 h-[17px] w-[74%] rounded skeleton"></div></li>
+                <li class="mb-1"><div class="ml-6 h-[17px] w-[50%] rounded skeleton"></div></li>
+                <li class="mb-1"><div class="ml-3 h-[17px] w-[62%] rounded skeleton"></div></li>
+                <li class="mb-1"><div class="ml-6 h-[17px] w-[56%] rounded skeleton"></div></li>
+                <li class="mb-1"><div class="ml-6 h-[17px] w-[70%] rounded skeleton"></div></li>
+                <li class="mb-1"><div class="ml-6 h-[17px] w-[60%] rounded skeleton"></div></li>
+                <li class="mb-1"><div class="ml-3 h-[17px] w-[64%] rounded skeleton"></div></li>
+              </ul>
+            </div>
+          </div>
+          <div class="flex items-center justify-center py-20"></div>
+        </div>
       </div>
     </div>
 

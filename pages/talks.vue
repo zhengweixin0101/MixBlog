@@ -9,7 +9,7 @@
         随时随地，分享生活。
       </p>
 
-      <div data-fade>
+      <div :key="initialLoading" data-fade>
         <!-- 桌面端双列瀑布流 -->
         <div v-if="twoCols" ref="listEl" class="mt-8 flex items-start gap-[18px]">
           <div
@@ -29,6 +29,9 @@
                 v-for="talk in seg.talks"
                 :key="talk.id"
                 :talk="talk"
+                :skeleton="initialLoading"
+                :lines="talk.lines"
+                :with-images="talk.withImages"
               />
             </div>
           </div>
@@ -44,15 +47,20 @@
               : 'talks-seg'"
           >
             <TalkCard
-              :key="talk.id"
               v-for="talk in seg.talks"
+              :key="talk.id"
               :talk="talk"
+              :skeleton="initialLoading"
+              :lines="talk.lines"
+              :with-images="talk.withImages"
             />
           </li>
         </ul>
+      </div>
 
+      <div data-fade>
         <!-- 加载更多 -->
-        <div v-if="!finished" class="mt-4 flex justify-center">
+        <div v-if="!initialLoading && !finished" class="mt-4 flex justify-center">
           <button
             type="button"
             class="talks-more btn-hover appearance-none bg-surface-2 text-ink-muted rounded-full border border-line shadow-xs"
@@ -83,11 +91,12 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from '#imports'
+import { ref, computed, watch, onMounted } from '#imports'
 import { siteConfig } from '@/siteConfig/main.js'
 import Comment from '@/components/Comment.vue'
 import TalkCard from '@/components/TalkCard.vue'
 import { usePostsMasonry } from '@/composables/usePostsMasonry'
+import { useSkeletonMinDuration } from '@/composables/useSkeletonMinDuration'
 
 import { Fancybox } from '@fancyapps/ui'
 import '@fancyapps/ui/dist/fancybox/fancybox.css'
@@ -110,7 +119,9 @@ let batchNo = 0
 
 const TALKS_API = `${siteConfig.apiUrl}/api/talks`
 
-const { data: initialData } = await useAsyncData('talks', async () => {
+// 首屏仍走 SSR；
+// SPA 跳转不 await，setup 保持同步、导航不等待请求，lazy 让数据从空开始，期间显示骨架。
+const { data: initialData, status } = useAsyncData('talks', async () => {
   try {
     return await $fetch(`${TALKS_API}?page=1&pageSize=${pageSize}`)
   } catch (e) {
@@ -119,11 +130,25 @@ const { data: initialData } = await useAsyncData('talks', async () => {
   }
 }, {
   server: true,
-  default: () => ({ data: [], totalPages: 0 })
+  lazy: true,
+  default: () => null
 })
 
-talks.value = initialData.value.data || []
-if (initialData.value.totalPages <= 1) finished.value = true
+const talksDataReady = computed(() => {
+  if (status.value === 'error') return true
+  if (status.value === 'pending') return false
+  return initialData.value != null
+})
+const skeletonMinElapsed = useSkeletonMinDuration(talksDataReady)
+const initialLoading = computed(() => !talksDataReady.value || !skeletonMinElapsed.value)
+
+// 数据到位后再灌入列表。flush: 'sync' 是为了 SSR：serverPrefetch 兑现时
+// 必须同步把数据写进 talks，否则 SSR 单遍渲染拿不到数据（首屏会空）。
+watch(initialData, (val) => {
+  if (!val) return
+  talks.value = val.data || []
+  if (val.totalPages <= 1) finished.value = true
+}, { immediate: true, flush: 'sync' })
 
 async function fetchTalks() {
   if (loading.value || finished.value) return
@@ -154,8 +179,21 @@ async function fetchTalks() {
   }
 }
 
+// 骨架期间用占位项喂同一个瀑布流引擎，真实数据到位后切回 talks
+const skeletonTalks = [
+  { lines: 3, withImages: false },
+  { lines: 1, withImages: true },
+  { lines: 1, withImages: true },
+  { lines: 3, withImages: false },
+  { lines: 2, withImages: false },
+  { lines: 2, withImages: false },
+  { lines: 1, withImages: false },
+  { lines: 2, withImages: false },
+].map((item, i) => ({ id: `__skeleton_${i}`, ...item }))
+const masonrySource = computed(() => initialLoading.value ? skeletonTalks : talks.value)
+
 // 双列瀑布流（复用文章列表引擎）
-const { listEl, columns, twoCols } = usePostsMasonry(talks, {
+const { listEl, columns, twoCols } = usePostsMasonry(masonrySource, {
   minWidth: 640,
   getId: (talk) => talk.id
 })

@@ -5,6 +5,9 @@ import timezone from 'dayjs/plugin/timezone'
 
 defineProps({
   talk: { type: Object, required: true },
+  skeleton: { type: Boolean, default: false },
+  lines: { type: Number, default: 1 },
+  withImages: { type: Boolean, default: false },
 })
 
 dayjs.extend(utc)
@@ -71,8 +74,26 @@ function renderContent(talk) {
   <article
     :data-post-id="talk.id"
     class="card-base bg-surface transition-colors duration-base"
+    :aria-hidden="skeleton || undefined"
   >
-    <div class="p-4">
+    <!-- 骨架态 -->
+    <div v-if="skeleton" class="p-4">
+      <div class="text-base leading-relaxed">
+        <div v-for="n in lines" :key="n" class="flex h-[26px] items-center">
+          <div class="skeleton h-4 rounded" :class="n === 1 ? 'w-4/5' : (n === lines ? 'w-3/5' : 'w-full')"></div>
+        </div>
+        <div v-if="withImages" class="mt-3 flex flex-wrap gap-4">
+          <div class="skeleton h-[71px] w-16 rounded-lg"></div>
+          <div class="skeleton h-[71px] w-16 rounded-lg"></div>
+        </div>
+      </div>
+      <div class="mt-3.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-dashed border-line pt-2.5">
+        <div class="skeleton h-[14px] w-28 rounded"></div>
+        <div class="skeleton h-[14px] w-12 rounded"></div>
+      </div>
+    </div>
+
+    <div v-else class="p-4">
       <div class="text-ink text-base whitespace-pre-line leading-relaxed">
         <!-- 内容 -->
         <span v-html="renderContent(talk)"></span>
