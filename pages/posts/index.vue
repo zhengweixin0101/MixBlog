@@ -1,27 +1,29 @@
 <script setup>
 import { ref, computed, watch, nextTick } from '#imports'
 import { siteConfig } from '@/siteConfig/main.js'
+import { cacheConfig } from '@/siteConfig/cache.js'
 import { usePostsMasonry } from '@/composables/usePostsMasonry'
 import { useSkeletonMinDuration } from '@/composables/useSkeletonMinDuration'
+import { useCachedFetch } from '@/composables/useCachedFetch'
 
 usePageMeta('文章', `${siteConfig.description}`, '/posts', '文章,列表,posts,list')
 
 const searchTerm = ref('')
 const selectedTag = ref('')
 
-// 首屏仍走 SSR；
-// SPA 跳转不 await，setup 保持同步、导航不等待请求，lazy 让数据从空开始，期间显示骨架。
-const { data: postsRaw, status } = useAsyncData('posts-list', () =>
+// 首屏仍走 SSR；SPA 跳转命中本地缓存立即出数据，过期则后台刷新，不闪骨架。
+const { data: postsRaw, status, fromCache, error } = useCachedFetch('posts-list', () =>
   $fetch(`${siteConfig.apiUrl}/api/articles`),
-  { server: true, lazy: true }
+  { maxAge: cacheConfig.articles }
 )
+const loadFailed = computed(() => !!error.value && postsRaw.value == null)
 
 const dataReady = computed(() => {
   if (status.value === 'error') return true
   if (status.value === 'pending') return false
   return postsRaw.value != null
 })
-const skeletonMinElapsed = useSkeletonMinDuration(dataReady)
+const skeletonMinElapsed = useSkeletonMinDuration(dataReady, 1000, fromCache)
 const loading = computed(() => !dataReady.value || !skeletonMinElapsed.value)
 
 const posts = computed(() => postsRaw.value?.data || [])
@@ -192,6 +194,8 @@ watch(searchTerm, async () => {
             @after-leave="onAfterEnter"
           >
             <div :key="panelKey" class="panel">
+              <LoadError v-if="loadFailed" message="文章加载失败，请稍后重试" />
+              <template v-else>
               <!-- 桌面端双列瀑布流 -->
               <div v-if="twoCols" :ref="setListEl" class="flex items-start gap-[18px]">
                 <div
@@ -215,6 +219,7 @@ watch(searchTerm, async () => {
                   <PostCard :post="post" :skeleton="loading" :lines="post.lines || 2" />
                 </li>
               </ul>
+              </template>
 
               <div class="mt-8 flex flex-row items-center justify-end gap-4">
                 <BackLink to="/" text="← 返回首页" />

@@ -5,6 +5,7 @@ import { useShareDialog } from '~/composables/useShareDialog'
 import { useUmami } from '~/composables/useUmami'
 import { useHeaderVisibility } from '~/composables/useHeaderVisibility'
 import { useSkeletonMinDuration } from '~/composables/useSkeletonMinDuration'
+import { useCachedFetch } from '~/composables/useCachedFetch'
 import { marked } from 'marked'
 import dayjs from 'dayjs'
 
@@ -18,6 +19,7 @@ import { decodeHtmlEntities, highlightToHtml, normalizeLanguage } from '@/utils/
 import { getIcon } from '@/utils/icons'
 import { canonicalD, createMorph } from 'morphicons/dom'
 import { siteConfig } from '@/siteConfig/main.js'
+import { cacheConfig } from '@/siteConfig/cache.js'
 
 const route = useRoute()
 const notification = useNotification()
@@ -51,25 +53,29 @@ let twikooPollTimer = null
 let twikooPollResolve = null
 
 // 获取文章
-const asyncDataPromise = useAsyncData(
+// 首屏 SSR；SPA 跳转命中本地缓存立即出数据，过期则后台刷新。
+const cachedPost = useCachedFetch(
   `post-${route.params.slug}`,
   () => $fetch(`${siteConfig.apiUrl}/api/articles/${route.params.slug}`),
-  { server: true, lazy: true }
+  { maxAge: cacheConfig.articles }
 )
 
 // 服务端必须等数据落定
-// 客户端不 await —— SPA 跳转立即渲染骨架，数据后台到达后再切换
+// 客户端不 await —— SPA 跳转立即渲染（缓存命中时直接出正文），数据后台到达后再切换
 if (import.meta.server) {
-  await asyncDataPromise
+  await cachedPost
 }
 
-const { data: rawPostData, error } = asyncDataPromise
+const { data: rawPostData, error, fromCache } = cachedPost
 
 const dataReady = computed(() => error.value || rawPostData.value != null)
-const skeletonMinElapsed = useSkeletonMinDuration(dataReady)
+const skeletonMinElapsed = useSkeletonMinDuration(dataReady, 1000, fromCache)
 
 const loading = computed(() => !dataReady.value || !skeletonMinElapsed.value)
 const notFound = computed(() => error.value || (dataReady.value && !rawPostData.value?.success))
+// 404 与网络失败分开处理
+const is404 = computed(() => error.value?.statusCode === 404 || (!error.value && dataReady.value && !rawPostData.value?.success))
+const loadError = computed(() => !!error.value && error.value?.statusCode !== 404)
 
 // 解析响应数据
 if (import.meta.server) {
@@ -685,7 +691,15 @@ async function copyArticleLink() {
 
 <template>
   <main>
-    <div v-if="notFound" class="min-h-screen flex flex-col items-center justify-center text-center text-white px-6">
+    <div v-if="loadError" class="min-h-screen flex flex-col items-center justify-center text-center px-6">
+      <h1 data-fade class="text-3xl sm:text-5xl font-display font-semibold tracking-tight text-ink">加载失败</h1>
+      <LoadError data-fade message="文章加载失败，请稍后重试" />
+      <div data-fade class="mt-2 flex flex-row items-center justify-center gap-4">
+        <BackLink to="/posts" text="← 返回列表" />
+      </div>
+    </div>
+
+    <div v-else-if="notFound" class="min-h-screen flex flex-col items-center justify-center text-center text-white px-6">
       <div data-fade>
         <svg
           stroke="currentColor"

@@ -9,7 +9,12 @@
         随时随地，分享生活。
       </p>
 
-      <div :key="initialLoading" data-fade>
+      <LoadError
+        v-if="initialFailed"
+        data-fade
+        message="说说加载失败，请稍后重试"
+      />
+      <div v-else :key="initialLoading" data-fade>
         <!-- 桌面端双列瀑布流 -->
         <div v-if="twoCols" ref="listEl" class="mt-8 flex items-start gap-[18px]">
           <div
@@ -60,7 +65,14 @@
 
       <div data-fade>
         <!-- 加载更多 -->
-        <div v-if="!initialLoading && !finished" class="mt-4 flex justify-center">
+        <LoadError
+          v-if="loadMoreError && !initialFailed"
+          data-fade
+          compact
+          message="加载更多失败，请稍后重试"
+        />
+
+        <div v-if="!initialLoading && !finished && !initialFailed" class="mt-4 flex justify-center">
           <button
             type="button"
             class="talks-more btn-hover appearance-none bg-surface-2 text-ink-muted rounded-full border border-line shadow-xs"
@@ -93,10 +105,13 @@
 <script setup>
 import { ref, computed, watch, onMounted } from '#imports'
 import { siteConfig } from '@/siteConfig/main.js'
+import { cacheConfig } from '@/siteConfig/cache.js'
 import Comment from '@/components/Comment.vue'
 import TalkCard from '@/components/TalkCard.vue'
 import { usePostsMasonry } from '@/composables/usePostsMasonry'
 import { useSkeletonMinDuration } from '@/composables/useSkeletonMinDuration'
+import { useCachedFetch } from '@/composables/useCachedFetch'
+import { swrFetch } from '@/utils/apiCache'
 
 import { Fancybox } from '@fancyapps/ui'
 import '@fancyapps/ui/dist/fancybox/fancybox.css'
@@ -119,27 +134,24 @@ let batchNo = 0
 
 const TALKS_API = `${siteConfig.apiUrl}/api/talks`
 
-// 首屏仍走 SSR；
-// SPA 跳转不 await，setup 保持同步、导航不等待请求，lazy 让数据从空开始，期间显示骨架。
-const { data: initialData, status } = useAsyncData('talks', async () => {
-  try {
-    return await $fetch(`${TALKS_API}?page=1&pageSize=${pageSize}`)
-  } catch (e) {
-    console.error('Fetch talks failed', e)
-    return { data: [], totalPages: 0 }
+// 首屏仍走 SSR；SPA 跳转命中本地缓存立即出数据，过期则后台刷新，不闪骨架。
+// 请求失败必须抛错（不能降级成空数据），否则空结果会被写进缓存。
+const { data: initialData, status, fromCache, error } = useCachedFetch('talks', () =>
+  $fetch(`${TALKS_API}?page=1&pageSize=${pageSize}`),
+  {
+    maxAge: cacheConfig.talks,
+    default: () => null
   }
-}, {
-  server: true,
-  lazy: true,
-  default: () => null
-})
+)
+const initialFailed = computed(() => !!error.value && initialData.value == null)
+const loadMoreError = ref(false)
 
 const talksDataReady = computed(() => {
   if (status.value === 'error') return true
   if (status.value === 'pending') return false
   return initialData.value != null
 })
-const skeletonMinElapsed = useSkeletonMinDuration(talksDataReady)
+const skeletonMinElapsed = useSkeletonMinDuration(talksDataReady, 1000, fromCache)
 const initialLoading = computed(() => !talksDataReady.value || !skeletonMinElapsed.value)
 
 // 数据到位后再灌入列表。flush: 'sync' 是为了 SSR：serverPrefetch 兑现时
@@ -153,9 +165,15 @@ watch(initialData, (val) => {
 async function fetchTalks() {
   if (loading.value || finished.value) return
   loading.value = true
+  loadMoreError.value = false
   const startedAt = performance.now()
   try {
-    const res = await $fetch(`${TALKS_API}?page=${page.value + 1}&pageSize=${pageSize}`)
+    const nextPage = page.value + 1
+    const res = await swrFetch(`talks:page:${nextPage}`, () =>
+      $fetch(`${TALKS_API}?page=${nextPage}&pageSize=${pageSize}`),
+      { maxAge: cacheConfig.talks }
+    )
+    if (!res) throw new Error('fetch talks page failed')
     const fresh = res.data || []
 
     // 让圆环转满再收
@@ -174,6 +192,7 @@ async function fetchTalks() {
     if (page.value >= res.totalPages) finished.value = true
   } catch (e) {
     console.error('Fetch talks failed', e)
+    loadMoreError.value = true
   } finally {
     loading.value = false
   }

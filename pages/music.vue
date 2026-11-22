@@ -15,6 +15,8 @@
             </div>
           </li>
         </ul>
+        <!-- 加载失败 -->
+        <LoadError v-else-if="listError" data-fade compact message="加载失败" />
         <!-- 列表为空 -->
         <div v-else-if="!list?.length" class="flex items-center justify-center h-full text-ink-subtle text-sm">
           暂无歌曲
@@ -285,6 +287,8 @@
               </div>
             </li>
           </ul>
+          <!-- 加载失败 -->
+          <LoadError v-else-if="listError" data-fade compact message="加载失败" />
           <!-- 列表为空 -->
           <div v-else-if="!list?.length" class="flex items-center justify-center py-12 text-ink-subtle text-sm">
             暂无歌曲
@@ -333,7 +337,7 @@ definePageMeta({
 })
 
 const {
-  list, isLoadingList, currentIndex, currentItem,
+  list, isLoadingList, error: listError, currentIndex, currentItem,
   isPlaying, isLoadingSong, duration, currentTime,
   lyrics, groupedLyrics, currentLyricIndex, currentLyricIndices,
   playMode, muted, pausedOnMusicPage,
