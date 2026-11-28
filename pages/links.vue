@@ -61,9 +61,7 @@ usePageMeta('Links', `${siteConfig.description}`, '/links', '友链,推荐,应�
 
 const sections = linksConfig.sections || []
 
-/**
- * 按板块首条拥有的字段推断整板块的布局类型（要求同板块各项字段一致）
- */
+// 按板块首条拥有的字段推断整板块的布局类型（要求同板块各项字段一致）
 function detectLayout(section) {
     if (!section.items || section.items.length === 0) return 'no-avatar'
     const first = section.items[0]

@@ -28,7 +28,7 @@ export function usePostsMasonry(posts, { minWidth = 768, fallbackGap = 18, getId
     if (el) listEl.value = el
   }
 
-  /** 高度缓存：getId(item) -> { w, h }。实例级，缓存随 composable 生命周期；服务端不写入 */
+  // 高度缓存：getId(item) -> { w, h }。实例级，缓存随 composable 生命周期；服务端不写入
   const heightCache = new Map()
 
   let mq = null
@@ -39,7 +39,7 @@ export function usePostsMasonry(posts, { minWidth = 768, fallbackGap = 18, getId
   let measureSeq = 0
   let disposed = false
 
-  /** 双列模式下的视觉分列结果 */
+  // 双列模式下的视觉分列结果
   const columns = computed(() => {
     if (!twoCols.value) return [posts.value]
     const cols = [[], []]
@@ -51,7 +51,7 @@ export function usePostsMasonry(posts, { minWidth = 768, fallbackGap = 18, getId
     return cols
   })
 
-  /** 每次放入当前较短的一列，同高优先左列；列高含卡片之间的行间距 */
+  // 每次放入当前较短的一列，同高优先左列；列高含卡片之间的行间距
   function greedyAssign(heights, gap) {
     const totals = [0, 0]
     const counts = [0, 0]
@@ -65,7 +65,7 @@ export function usePostsMasonry(posts, { minWidth = 768, fallbackGap = 18, getId
     return out
   }
 
-  /** 依据已有的实测缓存重算分列 */
+  // 依据已有的实测缓存重算分列
   function applyAssignment() {
     if (import.meta.server || disposed) return
     const list = posts.value
@@ -96,10 +96,8 @@ export function usePostsMasonry(posts, { minWidth = 768, fallbackGap = 18, getId
     assignment.value = greedyAssign(known, rowGapValue)
   }
 
-  /**
-   * 逐张实测当前渲染出的卡片
-   * 只有当某张卡片的实测值确实变化时才标记 dirty，dirty 才会重算分列
-   */
+  // 逐张实测当前渲染出的卡片
+  // 只有当某张卡片的实测值确实变化时才标记 dirty，dirty 才会重算分列
   async function measure() {
     if (import.meta.server || disposed || !twoCols.value) return
     const seq = ++measureSeq
@@ -128,7 +126,7 @@ export function usePostsMasonry(posts, { minWidth = 768, fallbackGap = 18, getId
     if (dirty) applyAssignment()
   }
 
-  /** rAF 合并触发，避免重复测量 */
+  // rAF 合并触发，避免重复测量
   function scheduleMeasure() {
     if (import.meta.server || disposed || pendingFrame) return
     pendingFrame = requestAnimationFrame(() => {
@@ -152,7 +150,7 @@ export function usePostsMasonry(posts, { minWidth = 768, fallbackGap = 18, getId
     }
   }
 
-  /** 观察双列容器与其两列 */
+  // 观察双列容器与其两列
   function observeTargets() {
     if (typeof ResizeObserver === 'undefined') return
     if (!ro) ro = new ResizeObserver(onResize)

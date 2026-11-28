@@ -17,7 +17,7 @@ const mounted = ref(false)
 // 顶栏显隐状态共享给页面内的吸顶元素同步位移
 const { hidden: isHidden } = useHeaderVisibility()
 
-/* 导航当前项的滑动指示器 */
+//  导航当前项的滑动指示器
 const navListRef = ref(null)
 const linkRefs = ref([])
 const indicatorStyle = ref({})

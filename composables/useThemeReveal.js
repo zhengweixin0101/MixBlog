@@ -51,7 +51,7 @@ function resolveRadiusPercent(x, y, vw, vh) {
   return Math.ceil((corner / base) * 100 * 1.15)
 }
 
-/** 圆心换算成盒子尺寸的百分比，避免绝对像素在快照坐标系错位 */
+// 圆心换算成盒子尺寸的百分比，避免绝对像素在快照坐标系错位
 function resolveOriginPercent(x, y, vw, vh) {
   return {
     xPct: (x / vw) * 100,
@@ -62,7 +62,7 @@ function resolveOriginPercent(x, y, vw, vh) {
 export function useThemeReveal() {
   const colorMode = useColorMode()
 
-  /** 换主题本身；不动画时也走这里，保证行为一致 */
+  // 换主题本身；不动画时也走这里，保证行为一致
   async function applyTheme(next, onSwap) {
     colorMode.preference = next
     onSwap?.()
@@ -125,7 +125,7 @@ export function useThemeReveal() {
     animating = false
   }
 
-  /** 在明暗之间切换，返回切换后的主题 */
+  // 在明暗之间切换，返回切换后的主题
   async function toggleTheme(options) {
     const next = colorMode.value === 'dark' ? 'light' : 'dark'
     await revealTheme(next, options)
