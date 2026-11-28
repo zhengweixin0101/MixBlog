@@ -105,13 +105,12 @@
 <script setup>
 import { ref, computed, watch, onMounted } from '#imports'
 import { siteConfig } from '@/siteConfig/main.js'
-import { cacheConfig } from '@/siteConfig/cache.js'
 import Comment from '@/components/Comment.vue'
 import TalkCard from '@/components/TalkCard.vue'
 import { usePostsMasonry } from '@/composables/usePostsMasonry'
 import { useSkeletonMinDuration } from '@/composables/useSkeletonMinDuration'
 import { useCachedFetch } from '@/composables/useCachedFetch'
-import { swrFetch } from '@/utils/apiCache'
+import { swrFetch, apiFetcher } from '@/utils/apiCache'
 
 import { Fancybox } from '@fancyapps/ui'
 import '@fancyapps/ui/dist/fancybox/fancybox.css'
@@ -124,24 +123,21 @@ const pageSize = 20
 const loading = ref(false)
 const finished = ref(false)
 
-/** 圆环最短旋转时长 */
+// 圆环最短旋转时长
 const SPIN_MIN = 500
-/** 追加批次的入场窗口 */
+// 追加批次的入场窗口
 const APPEAR_HOLD = 900
-/** 同一批卡片共用一个容器，只播一次动画 */
+// 同一批卡片共用一个容器，只播一次动画
 const batchStartedAt = ref(new Map())
 let batchNo = 0
 
 const TALKS_API = `${siteConfig.apiUrl}/api/talks`
 
-// 首屏仍走 SSR；SPA 跳转命中本地缓存立即出数据，过期则后台刷新，不闪骨架。
+// 首屏仍走 SSR；SPA 跳转命中本地缓存立即出数据，后台按 ETag 校验刷新缓存，不闪骨架。
 // 请求失败必须抛错（不能降级成空数据），否则空结果会被写进缓存。
-const { data: initialData, status, fromCache, error } = useCachedFetch('talks', () =>
-  $fetch(`${TALKS_API}?page=1&pageSize=${pageSize}`),
-  {
-    maxAge: cacheConfig.talks,
-    default: () => null
-  }
+const { data: initialData, status, fromCache, error } = useCachedFetch('talks',
+  apiFetcher(`${TALKS_API}?page=1&pageSize=${pageSize}`),
+  { default: () => null }
 )
 const initialFailed = computed(() => !!error.value && initialData.value == null)
 const loadMoreError = ref(false)
@@ -169,9 +165,8 @@ async function fetchTalks() {
   const startedAt = performance.now()
   try {
     const nextPage = page.value + 1
-    const res = await swrFetch(`talks:page:${nextPage}`, () =>
-      $fetch(`${TALKS_API}?page=${nextPage}&pageSize=${pageSize}`),
-      { maxAge: cacheConfig.talks }
+    const res = await swrFetch(`talks:page:${nextPage}`,
+      apiFetcher(`${TALKS_API}?page=${nextPage}&pageSize=${pageSize}`)
     )
     if (!res) throw new Error('fetch talks page failed')
     const fresh = res.data || []

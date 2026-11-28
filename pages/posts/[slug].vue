@@ -19,7 +19,7 @@ import { decodeHtmlEntities, highlightToHtml, normalizeLanguage } from '@/utils/
 import { getIcon } from '@/utils/icons'
 import { canonicalD, createMorph } from 'morphicons/dom'
 import { siteConfig } from '@/siteConfig/main.js'
-import { cacheConfig } from '@/siteConfig/cache.js'
+import { apiFetcher } from '@/utils/apiCache'
 
 const route = useRoute()
 const notification = useNotification()
@@ -53,11 +53,10 @@ let twikooPollTimer = null
 let twikooPollResolve = null
 
 // 获取文章
-// 首屏 SSR；SPA 跳转命中本地缓存立即出数据，过期则后台刷新。
+// 首屏 SSR；SPA 跳转命中本地缓存立即出数据，后台按 ETag 校验刷新缓存。
 const cachedPost = useCachedFetch(
   `post-${route.params.slug}`,
-  () => $fetch(`${siteConfig.apiUrl}/api/articles/${route.params.slug}`),
-  { maxAge: cacheConfig.articles }
+  apiFetcher(`${siteConfig.apiUrl}/api/articles/${route.params.slug}`)
 )
 
 // 服务端必须等数据落定

@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, watch, nextTick } from '#imports'
 import { siteConfig } from '@/siteConfig/main.js'
-import { cacheConfig } from '@/siteConfig/cache.js'
+import { apiFetcher } from '@/utils/apiCache'
 import { usePostsMasonry } from '@/composables/usePostsMasonry'
 import { useSkeletonMinDuration } from '@/composables/useSkeletonMinDuration'
 import { useCachedFetch } from '@/composables/useCachedFetch'
@@ -11,10 +11,9 @@ usePageMeta('文章', `${siteConfig.description}`, '/posts', '文章,列表,post
 const searchTerm = ref('')
 const selectedTag = ref('')
 
-// 首屏仍走 SSR；SPA 跳转命中本地缓存立即出数据，过期则后台刷新，不闪骨架。
-const { data: postsRaw, status, fromCache, error } = useCachedFetch('posts-list', () =>
-  $fetch(`${siteConfig.apiUrl}/api/articles`),
-  { maxAge: cacheConfig.articles }
+// 首屏仍走 SSR；SPA 跳转命中本地缓存立即出数据，后台按 ETag 校验刷新缓存，不闪骨架。
+const { data: postsRaw, status, fromCache, error } = useCachedFetch('posts-list',
+  apiFetcher(`${siteConfig.apiUrl}/api/articles`)
 )
 const loadFailed = computed(() => !!error.value && postsRaw.value == null)
 

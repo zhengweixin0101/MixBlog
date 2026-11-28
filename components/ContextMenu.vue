@@ -2,11 +2,10 @@
 import { ref, onMounted, onBeforeUnmount, nextTick, useRouter, useRoute, useColorMode } from '#imports'
 import NProgress from 'nprogress'
 import { siteConfig } from '@/siteConfig/main.js'
-import { cacheConfig } from '@/siteConfig/cache.js'
 import { useNotification } from '~/composables/useNotification'
 import { useMusicPlayer } from '~/composables/useMusicPlayer'
 import { useThemeReveal } from '~/composables/useThemeReveal'
-import { swrFetch } from '~/utils/apiCache'
+import { swrFetch, apiFetcher } from '~/utils/apiCache'
 
 const notification = useNotification()
 const { toggleTheme: revealToggleTheme } = useThemeReveal()
@@ -180,9 +179,8 @@ const shufflePost = async () => {
   await nextTick()
 
   try {
-    const result = await swrFetch('posts:slugs', () =>
-      $fetch(`${siteConfig.apiUrl}/api/articles?fields=slug`),
-      { maxAge: cacheConfig.postSlugs }
+    const result = await swrFetch('posts:slugs',
+      apiFetcher(`${siteConfig.apiUrl}/api/articles?fields=slug`)
     )
 
     if (!result?.data || !Array.isArray(result.data) || result.data.length === 0) {

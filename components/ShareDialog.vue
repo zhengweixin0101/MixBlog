@@ -16,7 +16,7 @@
         aria-modal="true"
       >
         <div class="px-5 pt-5 pb-3">
-          <div v-if="shareDialog.state.loading" class="h-5 w-36 rounded skeleton"></div>
+          <div v-if="shareDialog.state.loading" class="h-[1.65em] w-36 rounded skeleton"></div>
           <div v-else class="inline-block max-w-full text-lg font-semibold break-words text-gradient">
             {{ shareDialog.state.share?.name || '资源分享' }}
           </div>
@@ -30,7 +30,7 @@
               class="flex items-center gap-2 p-3 rounded-lg bg-surface-2 border border-transparent"
             >
               <div class="w-3.5 h-3.5 rounded shrink-0 skeleton"></div>
-              <div class="flex-1 min-w-0 h-3.5 rounded skeleton"></div>
+              <div class="flex-1 min-w-0 h-5 rounded skeleton"></div>
             </div>
           </div>
 

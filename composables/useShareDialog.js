@@ -1,8 +1,7 @@
 import { reactive } from 'vue'
 import { siteConfig } from '@/siteConfig/main.js'
-import { cacheConfig } from '@/siteConfig/cache.js'
 import { iconSvgMarkup } from '@/utils/icons'
-import { readCache, writeCache, invalidateCache, swrFetch } from '@/utils/apiCache'
+import { readCache, invalidateCache, swrFetch, apiFetcher } from '@/utils/apiCache'
 
 /**
  * 资源分享弹窗
@@ -19,24 +18,20 @@ const state = reactive({
     share: null
 })
 
-const CACHE_TTL = cacheConfig.shares
 let requestToken = 0
 
 function shareKey(id) {
     return `shares:${id}`
 }
 
-function parseShare(res) {
-    const share = res?.data
+function parseShare(body) {
+    const share = body?.data
     if (!share || !Array.isArray(share.drives) || share.drives.length === 0) return null
     return share
 }
 
-async function fetchShare(shareId) {
-    const res = await $fetch(`${siteConfig.apiUrl}/api/shares`, {
-        query: { id: shareId }
-    })
-    return parseShare(res)
+function shareFetcher(shareId) {
+    return apiFetcher(`${siteConfig.apiUrl}/api/shares`, { query: { id: shareId } })
 }
 
 async function open(shareId) {
@@ -49,33 +44,21 @@ async function open(shareId) {
     state.share = null
 
     const key = shareKey(shareId)
+
     const cached = readCache(key)
-    if (cached?.d) {
-        // 命中本地缓存立即展示，后台静默刷新
-        state.share = cached.d
-        state.loading = false
-        swrFetch(key, () => fetchShare(shareId), {
-            maxAge: CACHE_TTL,
-            onUpdate: (fresh) => {
-                if (token === requestToken && fresh) state.share = fresh
-            }
-        })
-        return
-    }
+    if (cached && !cached.d?.data) invalidateCache(key)
 
     try {
-        const share = await swrFetch(key, () => fetchShare(shareId), {
-            maxAge: CACHE_TTL,
-            onUpdate: (fresh) => {
-                if (token === requestToken && fresh) state.share = fresh
-            }
-        })
+        // 分享链接不走SWR：
+        // 每次都发条件请求 —— 304 直接用本地副本，200 用新数据
+        // 网络失败但有本地副本时退回落缓存
+        const body = await swrFetch(key, shareFetcher(shareId), { fresh: true })
         if (token !== requestToken) return
+        const share = parseShare(body)
         if (!share) {
             state.error = '该分享暂无可用网盘'
             return
         }
-        writeCache(key, share)
         state.share = share
     } catch {
         if (token !== requestToken) return
