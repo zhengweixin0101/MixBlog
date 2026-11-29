@@ -728,6 +728,7 @@ html.dark .hello-screen {
 .skill-row-wrapper {
   overflow: hidden;
   width: 100%;
+  padding-block: 4px;
 }
 
 .skill-row {
