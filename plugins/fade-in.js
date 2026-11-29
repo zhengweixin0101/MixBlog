@@ -8,6 +8,8 @@ const ATTR_DONE = 'data-fade-done'
 const REVEAL_MARGIN = '7%'
 const STAGGER = 0.14
 const STAGGER_MAX = 0.7
+// 首个元素延迟一拍
+const FIRST_DELAY = STAGGER
 
 function reducedMotion() {
   return typeof window.matchMedia === 'function'
@@ -97,7 +99,7 @@ export default defineNuxtPlugin((nuxtApp) => {
       if (!Number.isNaN(rank) && rank === lastRank) {
         delay = lastDelay
       } else {
-        delay = Math.min(slot * STAGGER, STAGGER_MAX)
+        delay = FIRST_DELAY + Math.min(slot * STAGGER, STAGGER_MAX)
         slot++
       }
       lastRank = rank

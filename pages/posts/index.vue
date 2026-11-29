@@ -144,7 +144,7 @@ watch(searchTerm, async () => {
       </p>
 
       <div>
-        <div data-fade class="relative mt-6 sm:mt-8 w-full">
+        <div data-fade="3" class="relative mt-6 sm:mt-8 w-full">
           <AppIcon name="search" class="absolute left-4 top-1/2 -translate-y-1/2 text-ink-subtle pointer-events-none" />
           <input
             v-model="searchTerm"
@@ -161,7 +161,7 @@ watch(searchTerm, async () => {
           />
         </div>
 
-        <div :key="loading" data-fade class="mt-4 flex flex-wrap items-center justify-start gap-2 text-sm text-ink-muted transition-colors duration-base">
+        <div :key="loading" data-fade="3" class="mt-4 flex flex-wrap items-center justify-start gap-2 text-sm text-ink-muted transition-colors duration-base">
           <span class="font-bold">Tag:</span>
           <template v-if="loading">
             <div v-for="(w, i) in ['w-10', 'w-10', 'w-10', 'w-16', 'w-10', 'w-13', 'w-10', 'w-10']" :key="i" class="skeleton h-5 rounded-full" :class="w"></div>
@@ -184,7 +184,7 @@ watch(searchTerm, async () => {
       </div>
 
       <div ref="panelWrap" class="panel-wrap">
-        <div :key="loading" data-fade>
+        <div :key="loading" data-fade="4">
           <Transition
             name="panel"
             @before-leave="onBeforeLeave"
