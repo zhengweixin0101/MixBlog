@@ -135,7 +135,7 @@ watch(searchTerm, async () => {
 
 <template>
   <main>
-    <section class="py-12 w-full max-w-[65rem] mx-auto">
+    <section class="py-12 w-full max-w-screen-xl mx-auto">
       <h1 data-fade class="text-3xl mt-40 font-display font-semibold tracking-tight text-balance">
         <span class="text-gradient">文章</span>
       </h1>
