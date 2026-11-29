@@ -4,7 +4,6 @@ import { onClickOutside, useEventListener } from '@vueuse/core'
 import { siteConfig } from '@/siteConfig/main.js'
 import { useNotification } from '~/composables/useNotification'
 import { useThemeReveal } from '~/composables/useThemeReveal'
-import { useHeaderVisibility } from '~/composables/useHeaderVisibility'
 
 const notification = useNotification()
 const { revealTheme } = useThemeReveal()
@@ -14,8 +13,6 @@ const menuRef = ref(null)
 const isMenuOpen = ref(false)
 const menuButton = ref(null)
 const mounted = ref(false)
-// 顶栏显隐状态共享给页面内的吸顶元素同步位移
-const { hidden: isHidden } = useHeaderVisibility()
 
 //  导航当前项的滑动指示器
 const navListRef = ref(null)
@@ -88,56 +85,13 @@ async function toggleTheme(e) {
   notification.show(`已为您切换为${next === 'dark' ? '深色' : '浅色'}模式`)
 }
 
-// 下滑隐藏 / 上滑或回到顶部浮现（主页始终显示）
-const HIDE_AFTER = 80 // 距顶不足这段距离时始终显示，避免刚滑动就收起
-const HIDE_THRESHOLD = 50 // 累计下滑这么多距离后收起
-const MIN_DELTA = 4 // 忽略微小抖动
-let lastY = 0
-let downDistance = 0
-let scrollFrame = null
-
-function canHide() {
-  return route.path !== '/'
-}
-
-function updateHeaderVisibility() {
-  scrollFrame = null
-  const y = window.scrollY
-  const diff = y - lastY
-  if (!canHide() || y <= HIDE_AFTER) {
-    isHidden.value = false
-    downDistance = 0
-  } else if (diff > MIN_DELTA) {
-    downDistance += diff
-    if (!isHidden.value && downDistance >= HIDE_THRESHOLD) {
-      isHidden.value = true
-      isMenuOpen.value = false
-    }
-  } else if (diff < -MIN_DELTA) {
-    downDistance = 0
-    isHidden.value = false
-  }
-  lastY = y
-}
-
-function onScroll() {
-  if (scrollFrame) return
-  scrollFrame = requestAnimationFrame(updateHeaderVisibility)
-}
-
 watch(() => route.path, async () => {
-  isHidden.value = false
-  lastY = window.scrollY
-  downDistance = 0
   await nextTick()
   if (syncIndicator()) playRecoil()
 })
 
 onMounted(async () => {
   mounted.value = true
-  lastY = window.scrollY
-  downDistance = 0
-  window.addEventListener('scroll', onScroll, { passive: true })
   await nextTick()
   syncIndicator()
 })
@@ -146,21 +100,13 @@ onMounted(async () => {
 useEventListener(window, 'resize', () => syncIndicator())
 
 onBeforeUnmount(() => {
-  if (scrollFrame) {
-    cancelAnimationFrame(scrollFrame)
-    scrollFrame = null
-  }
   clearTimeout(recoilTimer)
-  window.removeEventListener('scroll', onScroll)
 })
 </script>
 
 <template>
   <header>
-    <div
-      class="header-nav fixed top-4 inset-x-0 z-100"
-      :class="{ 'header-nav-hidden': isHidden }"
-    >
+    <div class="header-nav fixed top-4 inset-x-0 z-100">
       <div
         class="relative mx-auto flex items-center gap-2 justify-between md:justify-start
                w-full
@@ -308,21 +254,7 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 下滑隐藏 / 上滑浮现（主页始终显示） */
-.header-nav {
-  transition: transform var(--dur-slow) var(--ease-in-out),
-    background-color var(--dur-base) var(--ease-out),
-    border-color var(--dur-base) var(--ease-out);
-}
-
-.header-nav-hidden {
-  transform: translateY(calc(-100% - 1rem));
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .header-nav {
-    transition: none;
-  }
   .nav-indicator,
   .nav-indicator.is-edge {
     transition: none;

@@ -3,7 +3,6 @@ import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, useHead, us
 import { useNotification } from '~/composables/useNotification'
 import { useShareDialog } from '~/composables/useShareDialog'
 import { useUmami } from '~/composables/useUmami'
-import { useHeaderVisibility } from '~/composables/useHeaderVisibility'
 import { useSkeletonMinDuration } from '~/composables/useSkeletonMinDuration'
 import { useCachedFetch } from '~/composables/useCachedFetch'
 import { marked } from 'marked'
@@ -25,8 +24,6 @@ const route = useRoute()
 const notification = useNotification()
 const shareDialog = useShareDialog()
 const { getStats } = useUmami()
-// 顶栏显隐时目录吸顶位置跟着同步让位/占位
-const { hidden: headerHidden } = useHeaderVisibility()
 
 // 按需加载 KaTeX
 let katex = null
@@ -764,7 +761,7 @@ async function copyArticleLink() {
           <div class="h-4 w-1/2 rounded skeleton mt-[13px]"></div>
         </section>
         <!-- 目录占位 -->
-        <div data-fade class="toc-sticky sticky flex-shrink-0 hidden md:block self-start" :class="headerHidden ? 'top-8' : 'top-24'">
+        <div data-fade class="sticky flex-shrink-0 hidden md:block self-start top-24">
           <div>
             <div class="hidden lg:block w-60 p-4 card-base bg-surface">
               <div class="h-5 w-12 rounded skeleton mb-3"></div>
@@ -838,7 +835,7 @@ async function copyArticleLink() {
         <section class=" flex-1 min-w-0 max-w-full">
           <article ref="articleRef" v-html="post.content" data-fade class="article-content whitespace-normal break-words"></article>
         </section>
-        <div data-fade="3" class="toc-sticky sticky flex-shrink-0 hidden md:block self-start" :class="headerHidden ? 'top-8' : 'top-24'">
+        <div data-fade="3" class="sticky flex-shrink-0 hidden md:block self-start top-24">
           <div>
             <Sidebar :toc="post.toc || []" />
           </div>
@@ -1073,18 +1070,5 @@ async function copyArticleLink() {
 .copy-link-btn.is-copied {
   color: var(--accent-text);
   border-color: var(--accent-line);
-}
-</style>
-
-<style scoped>
-/* 目录吸顶位置跟随顶栏显隐同步位移 */
-.toc-sticky {
-  transition: top var(--dur-slow) var(--ease-in-out);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .toc-sticky {
-    transition: none;
-  }
 }
 </style>
