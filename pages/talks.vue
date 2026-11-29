@@ -135,10 +135,22 @@ const TALKS_API = `${siteConfig.apiUrl}/api/talks`
 
 // 首屏仍走 SSR；SPA 跳转命中本地缓存立即出数据，后台按 ETag 校验刷新缓存，不闪骨架。
 // 请求失败必须抛错（不能降级成空数据），否则空结果会被写进缓存。
-const { data: initialData, status, fromCache, error } = useCachedFetch('talks',
+const cachedTalks = useCachedFetch('talks',
   apiFetcher(`${TALKS_API}?page=1&pageSize=${pageSize}`),
-  { default: () => null }
+  {
+    default: () => null,
+    onUpdateRefresh: () => resetAndRefresh()
+  }
 )
+const { data: initialData, status, fromCache, error, refresh } = cachedTalks
+
+function resetAndRefresh() {
+  page.value = 1
+  finished.value = false
+  batchNo = 0
+  batchStartedAt.value = new Map()
+  return refresh()
+}
 const initialFailed = computed(() => !!error.value && initialData.value == null)
 const loadMoreError = ref(false)
 

@@ -13,6 +13,7 @@
  * - 后台校验只更新缓存，不改变当前已展示内容，下次加载才用新内容；
  *   需要「拿到的就是服务端当前内容」的场景传 `{ fresh: true }` 调 swrFetch；
  * - 请求自带 cache:'no-cache'，绕过浏览器 HTTP 缓存，由本层自己判定；
+ * - 超过 3 天没被写入/校验过的条目视为过旧：下次请求不再直接用旧数据；
  * - 同 key 并发请求共享同一个 Promise，避免重复请求
  */
 
@@ -21,6 +22,8 @@ const STORAGE_KEY = 'blog_api_cache'
 const MAX_ENTRIES = 100
 // 序列化后的字符数预算
 const MAX_STORE_CHARS = 2400000
+// 过期时间：3 天未被写入/校验的缓存，下次不直接渲染
+const MAX_CACHE_AGE_MS = 3 * 24 * 60 * 60 * 1000
 
 let memoryStore = null
 let storageListenerBound = false
@@ -133,13 +136,18 @@ function saveStore() {
     // 仍然写不进去就放弃本次持久化，内存缓存照常可用
 }
 
-// 读取缓存条目：{ etag, d } | null
+// 读取缓存条目：{ etag, t, d } | null
 export function readCache(key) {
     if (!isClient()) return null
     const store = loadStore()
     const entry = store?.[key]
     if (!entry) return null
-    return { etag: entry.etag ?? null, d: clone(entry.d) }
+    return { etag: entry.etag ?? null, t: entry.t ?? 0, d: clone(entry.d) }
+}
+
+// 过旧的缓存必须先等一次条件请求
+export function isStaleCache(cached) {
+    return !cached || Date.now() - (cached.t ?? 0) > MAX_CACHE_AGE_MS
 }
 
 // 写入缓存；etag 为内容版本 key，t 是最近一次写入时间，s 是序列化尺寸，三者都用于淘汰
@@ -275,6 +283,7 @@ export function revalidate(key, fetcher, { swallow = true } = {}) {
  *   文章、列表这类高频内容适用 —— 内容旧一拍无所谓，刷新一下就过来了。
  *
  * `{ fresh: true }`：必等一次条件请求再返回 —— 304 用本地副本、200 用新数据
+ *   缓存超过 3 天没被校验过时自动走这条路（过旧数据不直接渲染）
  *
  * @param {string} key
  * @param {(ctx) => any} fetcher
@@ -283,8 +292,9 @@ export function revalidate(key, fetcher, { swallow = true } = {}) {
 export async function swrFetch(key, fetcher, options = {}) {
     const { fresh = false } = options
     const cached = readCache(key)
-    if (!fresh) {
-        if (!cached) return await revalidate(key, fetcher)
+    if (!fresh && !cached) return await revalidate(key, fetcher)
+    // 过旧的缓存和 fresh 走同一条路：先等条件请求，304 用本地副本、200 用新数据
+    if (!fresh && !isStaleCache(cached)) {
         revalidate(key, fetcher)
         return cached.d
     }

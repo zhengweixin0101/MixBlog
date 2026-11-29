@@ -1,32 +1,44 @@
-import { computed, onMounted } from 'vue'
-import { readCache, writeCache, invalidateCache, isGoneStatus, normalizeResult, revalidate, touchCache } from '~/utils/apiCache'
+import { computed, nextTick, onMounted, onScopeDispose } from 'vue'
+import { readCache, writeCache, invalidateCache, isGoneStatus, isStaleCache, normalizeResult, revalidate, touchCache } from '~/utils/apiCache'
+
+// 自动刷新时骨架最短展示时长，避免 304 秒回只闪一帧
+const MIN_REFRESH_SKELETON_MS = 1000
 
 /**
  * useAsyncData + 本地缓存封装
  *
  * - 首屏 SSR：payload 优先，缓存不参与渲染，避免 hydration 不一致；
  * - SPA 跳转：命中本地缓存立即出数据，status 直接为 success，不闪骨架；
- * - 挂载后后台按 ETag 条件请求回源，只更新缓存，不替换当前已展示内容（下次加载才生效）；
+ * - 挂载后后台按 ETag 条件请求回源：304 只顶时间戳，200 更新缓存并刷新当前视图；
+ * - 超过 3 天没校验过的缓存不直接渲染，先等条件请求回来；
  * - 刷新失败：保留旧数据，不把界面清成空；
- * - 显式 `refresh()` 仍可立即刷新当前视图。
+ * - 显式 `refresh()` / 自动刷新都会先挂骨架再淡入新内容。
  *
  * @param {string} key 同时作为 useAsyncData key 与缓存 key
  * @param {(ctx:{etag,key,cachedData}, ...args:any[])=>any} fetcher 真正的取数函数；
  *   推荐传 `apiFetcher(url, options)`，自动带 If-None-Match + cache:'no-cache' + 处理 304
- * @param {object} options { server, lazy, default, deep }
+ * @param {object} options { server, lazy, default, deep, onUpdateRefresh }
+ *   onUpdateRefresh：后台发现内容更新时执行的刷新回调；默认走 refresh()
  */
 export function useCachedFetch(key, fetcher, options = {}) {
     const {
         server = true,
         lazy = true,
         default: defaultValue = null,
-        deep = false
+        deep = false,
+        onUpdateRefresh
     } = options
 
     const nuxtApp = useNuxtApp()
 
     let forceFetch = false
     let fromCache = false
+    let active = true
+
+    // 离开页面后不再改动已经卸载的组件状态
+    onScopeDispose(() => {
+        active = false
+    })
 
     // 供 useAsyncData 渲染的取数：成功写缓存并返回（SSR / 首次 / 显式 refresh）
     const wrappedFetcher = async (...args) => {
@@ -95,28 +107,80 @@ export function useCachedFetch(key, fetcher, options = {}) {
             }
             // 强制刷新时跳过缓存
             if (forceFetch || import.meta.server) return undefined
-            // 本地缓存
+            // 本地缓存；超过 3 天没校验过的先交给 wrappedFetcher 条件请求
             const cached = readCache(key)
-            if (cached) fromCache = true
-            return cached ? cached.d : undefined
+            if (cached && !isStaleCache(cached)) {
+                fromCache = true
+                return cached.d
+            }
+            return undefined
         }
     })
 
     if (import.meta.client) {
-        // 挂载后后台条件校验：只更新缓存，不替换当前已渲染内容（下次加载才生效）
-        onMounted(() => {
-            if (!readCache(key)) return   // 无缓存时由 useAsyncData 首次取数负责，无需重复
-            revalidate(key, fetcher)
+        // 挂载后后台条件校验：304 只顶时间戳；200 发现内容更新就刷新当前视图
+        onMounted(async () => {
+            const cached = readCache(key)
+            if (!cached) return   // 无缓存时由 useAsyncData 首次取数负责，无需重复
+            const etagBefore = cached.etag
+            await revalidate(key, fetcher)
+            if (!active) return
+            const updated = readCache(key)
+            if (updated?.etag && updated.etag !== etagBefore && updated.d != null) {
+                try {
+                    await (onUpdateRefresh ?? refresh)()
+                } catch (err) {
+                    console.warn('[useCachedFetch] 自动刷新失败:', key, err)
+                }
+            }
         })
     }
 
-    // 显式立即刷新当前视图
+    // 刷新当前视图：先清空数据让页面挂骨架，条件请求回来后再恢复，
+    // 复用各页面已有的 data-fade 动画；最短展示一小会儿，避免 304 秒回时闪一下
     async function refresh() {
-        forceFetch = true
+        if (!active) return
+        const startedAt = Date.now()
+        // 滚过页面时先回到顶部，骨架才能从标题开始完整显示；刷新完再回原位置，不丢阅读进度
+        const scrollY = import.meta.client ? window.scrollY : 0
+        const scrollBack = scrollY > 120
+        const restoreScroll = async () => {
+            if (!scrollBack || !active) return
+            await nextTick()
+            window.scrollTo({ top: scrollY, behavior: 'instant' })
+        }
+        if (scrollBack) window.scrollTo({ top: 0, behavior: 'instant' })
+        asyncData.data.value = null
+        asyncData.error.value = null
+        // 骨架插入后重放浮现动画
+        await nextTick()
+        document.querySelectorAll('[aria-busy="true"] [data-fade]').forEach((el, i) => {
+            el.removeAttribute('data-fade-done')
+            el.removeAttribute('data-fade-await')
+            el.style.animationDelay = i > 0 ? `${(i * 0.14).toFixed(3)}s` : ''
+            el.setAttribute('data-fade-anim', '')
+        })
+
+        const finish = async (result) => {
+            const rest = MIN_REFRESH_SKELETON_MS - (Date.now() - startedAt)
+            if (rest > 0) await new Promise(resolve => setTimeout(resolve, rest))
+            if (active) asyncData.data.value = result
+            await restoreScroll()
+            return result
+        }
+
         try {
-            return await asyncData.execute({ cause: 'refresh:manual' })
-        } finally {
-            forceFetch = false
+            let result = await wrappedFetcher()
+            if (result == null) {
+                const cachedFallback = readCache(key)
+                if (cachedFallback) result = cachedFallback.d
+            }
+            return await finish(result)
+        } catch (err) {
+            const cachedFallback = readCache(key)
+            if (!cachedFallback && active) asyncData.error.value = err
+            await finish(cachedFallback?.d ?? null)
+            throw err
         }
     }
 
