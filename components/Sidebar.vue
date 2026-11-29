@@ -1,17 +1,17 @@
 <template>
   <aside
     v-if="toc.length"
-    class="card-base hidden lg:block w-60 p-4 bg-surface transition-colors duration-base group"
+    class="card-base hidden lg:block w-60 p-4 bg-surface transition-colors duration-base"
   >
     <section>
       <div class="text-lg font-display font-semibold mb-3 text-ink">
         目录
       </div>
       <ul class="list-none p-0 m-0 mt-1">
-        <li v-for="(item, index) in toc" :key="index" class="mb-1">
+        <li v-for="(item, index) in toc" :key="index" class="mb-1.5">
           <a
             href="javascript:void(0)"
-            class="block relative text-ink-subtle no-underline hover:text-ink transition-colors duration-base text-sm leading-tight"
+            class="block relative no-underline text-sm leading-tight"
             :class="[
               {
                 'pl-3 before:left-0': item.tag === 'H2',
@@ -20,7 +20,7 @@
                 'pl-12 before:left-6': item.tag === 'H5',
                 'pl-15 before:left-8': item.tag === 'H6',
               },
-              currentId === item.id ? 'text-accent-text font-semibold' : ''
+              currentId === item.id ? 'text-accent-text font-semibold' : 'text-ink-subtle hover:text-accent-text'
             ]"
             @click.prevent="scrollTo(item.id)"
           >
@@ -41,41 +41,42 @@ const props = defineProps({
 
 const currentId = ref('')
 
-const scrollTo = (id) => {
-  const el = document.getElementById(id)
-  if (el) {
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    currentId.value = id
+// 当前标题判定线
+const ACTIVE_LINE = 120
+
+const updateCurrent = () => {
+  if (!props.toc.length) return
+  // 用视口坐标判断当前标题
+  let active = props.toc[0].id
+  for (const item of props.toc) {
+    const el = document.getElementById(item.id)
+    if (!el) continue
+    if (el.getBoundingClientRect().top <= ACTIVE_LINE) active = item.id
+    else break
   }
+  if (active !== currentId.value) currentId.value = active
 }
 
-const onScroll = () => {
-  const scrollPos = window.scrollY
-  for (let i = props.toc.length - 1; i >= 0; i--) {
-    const el = document.getElementById(props.toc[i].id)
-    if (el && el.offsetTop <= scrollPos) {
-      currentId.value = props.toc[i].id
-      break
-    }
-  }
+const scrollTo = (id) => {
+  const el = document.getElementById(id)
+  if (!el) return
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 onMounted(() => {
-  window.addEventListener('scroll', onScroll)
-  onScroll()
+  window.addEventListener('scroll', updateCurrent, { passive: true })
+  window.addEventListener('scrollend', updateCurrent)
+  updateCurrent()
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('scroll', onScroll)
+  window.removeEventListener('scroll', updateCurrent)
+  window.removeEventListener('scrollend', updateCurrent)
 })
 </script>
 
 <style scoped>
 a {
-  transition: filter 0.3s, color 0.3s;
-}
-
-.group:hover a {
-  filter: blur(0);
+  transition: color var(--dur-base) var(--ease-out);
 }
 </style>

@@ -766,19 +766,18 @@ async function copyArticleLink() {
             <div class="hidden lg:block w-60 p-4 card-base bg-surface">
               <div class="h-5 w-12 rounded skeleton mb-3"></div>
               <ul class="list-none p-0 m-0 mt-1">
-                <li class="mb-1"><div class="ml-3 h-[17px] w-[68%] rounded skeleton"></div></li>
-                <li class="mb-1"><div class="ml-6 h-[17px] w-[58%] rounded skeleton"></div></li>
-                <li class="mb-1"><div class="ml-6 h-[17px] w-[74%] rounded skeleton"></div></li>
-                <li class="mb-1"><div class="ml-6 h-[17px] w-[50%] rounded skeleton"></div></li>
-                <li class="mb-1"><div class="ml-3 h-[17px] w-[62%] rounded skeleton"></div></li>
-                <li class="mb-1"><div class="ml-6 h-[17px] w-[56%] rounded skeleton"></div></li>
-                <li class="mb-1"><div class="ml-6 h-[17px] w-[70%] rounded skeleton"></div></li>
-                <li class="mb-1"><div class="ml-6 h-[17px] w-[60%] rounded skeleton"></div></li>
-                <li class="mb-1"><div class="ml-3 h-[17px] w-[64%] rounded skeleton"></div></li>
+                <li class="mb-1.5"><div class="ml-3 h-[17px] w-[68%] rounded skeleton"></div></li>
+                <li class="mb-1.5"><div class="ml-6 h-[17px] w-[58%] rounded skeleton"></div></li>
+                <li class="mb-1.5"><div class="ml-6 h-[17px] w-[74%] rounded skeleton"></div></li>
+                <li class="mb-1.5"><div class="ml-6 h-[17px] w-[50%] rounded skeleton"></div></li>
+                <li class="mb-1.5"><div class="ml-3 h-[17px] w-[62%] rounded skeleton"></div></li>
+                <li class="mb-1.5"><div class="ml-6 h-[17px] w-[56%] rounded skeleton"></div></li>
+                <li class="mb-1.5"><div class="ml-6 h-[17px] w-[70%] rounded skeleton"></div></li>
+                <li class="mb-1.5"><div class="ml-6 h-[17px] w-[60%] rounded skeleton"></div></li>
+                <li class="mb-1.5"><div class="ml-3 h-[17px] w-[64%] rounded skeleton"></div></li>
               </ul>
             </div>
           </div>
-          <div class="flex items-center justify-center py-20"></div>
         </div>
       </div>
     </div>
@@ -835,11 +834,10 @@ async function copyArticleLink() {
         <section class=" flex-1 min-w-0 max-w-full">
           <article ref="articleRef" v-html="post.content" data-fade class="article-content whitespace-normal break-words"></article>
         </section>
-        <div data-fade="3" class="sticky flex-shrink-0 hidden md:block self-start top-24">
+        <div data-fade="3" class="sticky flex-shrink-0 hidden md:block self-start top-22">
           <div>
-            <Sidebar :toc="post.toc || []" />
+            <Sidebar :toc="post.toc || []" class="max-h-[calc(100vh-11rem)] overflow-y-auto" />
           </div>
-          <div class="flex items-center justify-center py-20"></div>
         </div>
       </div>
 
