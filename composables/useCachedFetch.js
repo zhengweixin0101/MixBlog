@@ -10,6 +10,7 @@ const MIN_REFRESH_SKELETON_MS = 1000
  * - 首屏 SSR：payload 优先，缓存不参与渲染，避免 hydration 不一致；
  * - SPA 跳转：命中本地缓存立即出数据，status 直接为 success，不闪骨架；
  * - 挂载后后台按 ETag 条件请求回源：304 只顶时间戳，200 更新缓存并刷新当前视图；
+ *   `autoRefreshOnUpdate: false` 时后台发现新内容只静默更新缓存，保持当前画面不替换；
  * - 超过 3 天没校验过的缓存不直接渲染，先等条件请求回来；
  * - 刷新失败：保留旧数据，不把界面清成空；
  * - 显式 `refresh()` / 自动刷新都会先挂骨架再淡入新内容。
@@ -17,8 +18,10 @@ const MIN_REFRESH_SKELETON_MS = 1000
  * @param {string} key 同时作为 useAsyncData key 与缓存 key
  * @param {(ctx:{etag,key,cachedData}, ...args:any[])=>any} fetcher 真正的取数函数；
  *   推荐传 `apiFetcher(url, options)`，自动带 If-None-Match + cache:'no-cache' + 处理 304
- * @param {object} options { server, lazy, default, deep, onUpdateRefresh }
+ * @param {object} options { server, lazy, default, deep, onUpdateRefresh, autoRefreshOnUpdate }
  *   onUpdateRefresh：后台发现内容更新时执行的刷新回调；默认走 refresh()
+ *   autoRefreshOnUpdate：后台发现内容更新时是否自动刷新当前视图；
+ *     默认 true（直接替换），传 false 时只更新本地缓存，保持当前已展示内容不变
  */
 export function useCachedFetch(key, fetcher, options = {}) {
     const {
@@ -26,7 +29,8 @@ export function useCachedFetch(key, fetcher, options = {}) {
         lazy = true,
         default: defaultValue = null,
         deep = false,
-        onUpdateRefresh
+        onUpdateRefresh,
+        autoRefreshOnUpdate = true
     } = options
 
     const nuxtApp = useNuxtApp()
@@ -125,6 +129,8 @@ export function useCachedFetch(key, fetcher, options = {}) {
             const etagBefore = cached.etag
             await revalidate(key, fetcher)
             if (!active) return
+            // 只更新缓存，不替换当前已展示内容（下次加载才用新内容）
+            if (!autoRefreshOnUpdate) return
             const updated = readCache(key)
             if (updated?.etag && updated.etag !== etagBefore && updated.d != null) {
                 try {

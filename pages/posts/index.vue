@@ -12,8 +12,10 @@ const searchTerm = ref('')
 const selectedTag = ref('')
 
 // 首屏仍走 SSR；SPA 跳转命中本地缓存立即出数据，后台按 ETag 校验刷新缓存，不闪骨架。
+// 后台发现新内容时只静默更新缓存，不直接替换当前列表（下次进入页面才用新内容）。
 const { data: postsRaw, status, fromCache, error } = useCachedFetch('posts-list',
-  apiFetcher(`${siteConfig.apiUrl}/api/articles`)
+  apiFetcher(`${siteConfig.apiUrl}/api/articles`),
+  { autoRefreshOnUpdate: false }
 )
 const loadFailed = computed(() => !!error.value && postsRaw.value == null)
 
