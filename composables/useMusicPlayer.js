@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { musicConfig } from '../siteConfig/music'
 import { useNotification } from './useNotification'
+import { parseMbin, convertLyricsJson } from '../utils/musicMeta'
 
 const notification = useNotification()
 
@@ -66,6 +67,9 @@ const isPlaying = ref(false)
 const isLoadingSong = ref(false)
 const duration = ref(0)
 const currentTime = ref(0)
+// 逐字平滑：requestAnimationFrame 每帧读 audio.currentTime
+const smoothTime = ref(0)
+let _smoothRaf = null
 const lyrics = ref([])
 const groupedLyrics = ref([])
 const currentLyricIndex = ref(-1)
@@ -79,7 +83,9 @@ const pausedOnMusicPage = ref(false)
 const isUserPaused = ref(false)
 const capsuleClosing = ref(false)
 
-let currentCoverBlobUrl = null
+// 歌词封面解析结果缓存：key = 文件 key + updatedAt
+const META_CACHE_MAX = 40
+const _metaCache = new Map()
 let _audio = null
 let _permanentListenersAttached = false
 let _pageListenersAttached = false
@@ -87,9 +93,11 @@ let _onLyricChange = null
 let _playGeneration = 0
 let _targetIndex = -1
 let _lyricsAbort = null
-const SWITCH_MIN_GAP = 3000
-const SWITCH_LOCK = 10000
-let _lastSwitchAt = 0
+// 切歌限流：3 秒内最多切 3 次
+const SWITCH_WINDOW = 3000
+const SWITCH_LIMIT = 3
+const SWITCH_LOCK = 8000
+let _recentSwitches = []
 let _switchLockedUntil = 0
 
 function getAudio() {
@@ -102,30 +110,42 @@ function getAudio() {
   return _audio
 }
 
-function derivePaths(item) {
-  const key = safeName(`${item.title}-${item.artist}`)
-  return {
-    musicFull: joinUrl(musicConfig.basic, `music/${key}.flac`),
-    binFull: joinUrl(musicConfig.basic, `meta/${key}.bin`),
-  }
+// 与后台一致的 key 派生：artist 存在则 `${title}-${artist}`，再替换斜杠并 trim
+function deriveKey(item) {
+  const title = safeName(String(item?.title || ''))
+  const artist = safeName(String(item?.artist || ''))
+  return artist ? `${title}-${artist}` : title
 }
 
-async function fetchJson(url) {
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`fetch failed: ${res.status} ${res.statusText}`)
-  return res.json()
+function derivePaths(item) {
+  const key = deriveKey(item)
+  // updatedAt 作为版本参数刷新缓存
+  const version = item.updatedAt ? `?v=${encodeURIComponent(item.updatedAt)}` : ''
+  return {
+    musicFull: joinUrl(musicConfig.basic, `audio/${key}.flac`) + version,
+    binFull: joinUrl(musicConfig.basic, `lyric/${key}.bin`) + version,
+  }
 }
 
 async function loadList() {
   isLoadingList.value = true
   error.value = ''
   try {
-    const listUrl = joinUrl(musicConfig.basic, 'music_list.json')
-    const remote = await fetchJson(listUrl)
+    const listUrl = joinUrl(musicConfig.basic, 'list.json')
+    const res = await fetch(listUrl, { cache: 'no-cache' })
+    // list.json 不存在时按空列表处理
+    if (res.status === 404) {
+      list.value = []
+      return
+    }
+    if (!res.ok) throw new Error(`fetch failed: ${res.status} ${res.statusText}`)
+    const remote = await res.json()
     if (!Array.isArray(remote)) throw new Error('music list json should be an array')
     list.value = remote.map(item => ({
-      title: item.title || '',
-      artist: item.artist || '',
+      title: String(item?.title || ''),
+      artist: String(item?.artist || ''),
+      album: String(item?.album || ''),
+      updatedAt: item?.updatedAt || '',
       coverBlobUrl: '',
     }))
   } catch (e) {
@@ -143,42 +163,98 @@ async function ensureInfo(item) {
   item.binFull = paths.binFull
 }
 
+function metaCacheKey(item) {
+  return `${deriveKey(item)}@${item.updatedAt || ''}`
+}
+
+// LRU 命中即刷新顺序
+function getCachedMeta(item) {
+  const key = metaCacheKey(item)
+  const hit = _metaCache.get(key)
+  if (!hit) return null
+  _metaCache.delete(key)
+  _metaCache.set(key, hit)
+  return hit
+}
+
+function setCachedMeta(item, meta) {
+  const key = metaCacheKey(item)
+  const old = _metaCache.get(key)
+  if (old && old.coverBlobUrl && old.coverBlobUrl !== meta.coverBlobUrl) {
+    try { URL.revokeObjectURL(old.coverBlobUrl) } catch {}
+  }
+  _metaCache.delete(key)
+  _metaCache.set(key, meta)
+  // 超出上限淘汰最久未用的，正在显示的那条不 revoke
+  while (_metaCache.size > META_CACHE_MAX) {
+    const oldestKey = _metaCache.keys().next().value
+    const oldest = _metaCache.get(oldestKey)
+    _metaCache.delete(oldestKey)
+    if (oldest?.coverBlobUrl && oldest.coverBlobUrl !== currentItem.value?.coverBlobUrl) {
+      try { URL.revokeObjectURL(oldest.coverBlobUrl) } catch {}
+    }
+  }
+}
+
+function applyCachedMeta(item, meta) {
+  lyrics.value = meta.lyrics
+  buildGroupedLyrics()
+  item.coverBlobUrl = meta.coverBlobUrl || ''
+}
+
+// 读取 BIN 并解析成 { lyrics, coverBlobUrl }
+async function fetchBinMeta(item, signal) {
+  if (!item.binFull) return null
+  try {
+    const res = await fetch(item.binFull, { signal })
+    if (!res.ok) return null
+    const ab = await res.arrayBuffer()
+    const parsed = await parseMbin(ab)
+    // JSON 歌词为空/无效时回落 LRC 文本
+    const jsonLyrics = parsed.lyric ? convertLyricsJson(parsed.lyric) : []
+    const lyrics = jsonLyrics.length ? jsonLyrics : parseLRC(parsed.lyricText)
+    let coverBlobUrl = ''
+    if (parsed.cover?.bytes?.length) {
+      const blob = new Blob([parsed.cover.bytes], { type: parsed.cover.mime || 'image/jpeg' })
+      coverBlobUrl = URL.createObjectURL(blob)
+    }
+    return { lyrics, coverBlobUrl }
+  } catch {
+    return null
+  }
+}
+
 async function loadLyrics(item, gen = null) {
-  if (!item || !item.binFull) return false
+  if (!item) return false
+
+  // 命中缓存不请求网络
+  const cached = getCachedMeta(item)
+  if (cached) {
+    applyCachedMeta(item, cached)
+    return true
+  }
+
   if (_lyricsAbort) _lyricsAbort.abort()
   const ctrl = new AbortController()
   _lyricsAbort = ctrl
   const isStale = () => ctrl.signal.aborted || (gen !== null && gen !== _playGeneration)
-  try {
-    const res = await fetch(item.binFull, { signal: ctrl.signal })
-    if (!res.ok) throw new Error('fetch bin failed')
-    const ab = await res.arrayBuffer()
-    if (isStale()) return false
-    const view = new DataView(ab)
-    const lyricsLength = view.getUint32(0, true)
-    const decoder = new TextDecoder('utf-8')
-    const lyricsText = decoder.decode(new Uint8Array(ab, 4, lyricsLength))
-    lyrics.value = parseLRC(lyricsText)
-    buildGroupedLyrics()
 
-    const coverStart = 4 + lyricsLength
-    const coverData = ab.slice(coverStart)
-    if (coverData.byteLength > 0) {
-      if (currentCoverBlobUrl) URL.revokeObjectURL(currentCoverBlobUrl)
-      const coverBlob = new Blob([coverData], { type: 'image/webp' })
-      currentCoverBlobUrl = URL.createObjectURL(coverBlob)
-      item.coverBlobUrl = currentCoverBlobUrl
-    } else {
-      item.coverBlobUrl = ''
-    }
-    return true
-  } catch {
-    if (isStale()) return false
+  const meta = await fetchBinMeta(item, ctrl.signal)
+  if (isStale()) {
+    if (meta?.coverBlobUrl) { try { URL.revokeObjectURL(meta.coverBlobUrl) } catch {} }
+    return false
+  }
+  if (!meta) {
+    // BIN 不存在/损坏：清空当前歌词与封面
     lyrics.value = []
-    groupedLyrics.value = []
+    buildGroupedLyrics()
     item.coverBlobUrl = ''
     return false
   }
+
+  setCachedMeta(item, meta)
+  applyCachedMeta(item, meta)
+  return true
 }
 
 function buildGroupedLyrics() {
@@ -196,28 +272,37 @@ function buildGroupedLyrics() {
   groupedLyrics.value = result
 }
 
-function onTimeUpdate() {
-  const audioEl = getAudio()
-  if (!audioEl) return
-  currentTime.value = audioEl.currentTime
-
+function lineIndexAt(time) {
   const groups = groupedLyrics.value
-  if (!groups.length) return
-
-  const t = audioEl.currentTime
+  if (!groups.length) return -1
   let lo = 0, hi = groups.length - 1
   while (lo <= hi) {
     const mid = (lo + hi) >> 1
-    if (groups[mid].time <= t) lo = mid + 1
+    if (groups[mid].time <= time) lo = mid + 1
     else hi = mid - 1
   }
-  const found = hi >= 0 ? hi : 0
+  return hi >= 0 ? hi : 0
+}
 
+// 立即把当前歌词行同步到指定时间
+function syncCurrentLyric(time) {
+  const groups = groupedLyrics.value
+  if (!groups.length) return
+  const found = lineIndexAt(time)
   if (found !== currentLyricIndex.value) {
     currentLyricIndex.value = found
     currentLyricIndices.value = groups[found].indices
     if (_onLyricChange) _onLyricChange()
   }
+}
+
+function onTimeUpdate() {
+  const audioEl = getAudio()
+  if (!audioEl) return
+  currentTime.value = audioEl.currentTime
+  // seek 进行中 timeupdate 可能带旧时间，会把刚同步的行号拉回去
+  if (audioEl.seeking) return
+  syncCurrentLyric(audioEl.currentTime)
 }
 
 function onLoadedMetadata() {
@@ -232,10 +317,38 @@ function onEnded() {
 
 function attachPermanentListeners() {
   const audioEl = getAudio()
-  if (!audioEl || _permanentListenersAttached) return
-  _permanentListenersAttached = true
-  audioEl.addEventListener('timeupdate', onTimeUpdate)
-  audioEl.addEventListener('ended', onEnded)
+  if (!audioEl) return
+  if (!_permanentListenersAttached) {
+    _permanentListenersAttached = true
+    audioEl.addEventListener('timeupdate', onTimeUpdate)
+    audioEl.addEventListener('ended', onEnded)
+    audioEl.addEventListener('play', startSmoothTime)
+    audioEl.addEventListener('pause', stopSmoothTime)
+    audioEl.addEventListener('ended', stopSmoothTime)
+  }
+  // 页面重挂载时若仍在播放，恢复逐字进度循环
+  if (!audioEl.paused) startSmoothTime()
+}
+
+function smoothLoop() {
+  const audioEl = getAudio()
+  // seek 进行中 currentTime 可能短暂回跳，跳过以免进度抖动
+  if (audioEl && !audioEl.seeking) smoothTime.value = audioEl.currentTime
+  if (_smoothRaf != null) _smoothRaf = requestAnimationFrame(smoothLoop)
+}
+
+function startSmoothTime() {
+  if (_smoothRaf != null) return
+  if (typeof requestAnimationFrame !== 'function') return
+  _smoothRaf = requestAnimationFrame(smoothLoop)
+}
+
+function stopSmoothTime() {
+  if (_smoothRaf != null) cancelAnimationFrame(_smoothRaf)
+  _smoothRaf = null
+  // 暂停时把进度对齐到真实时间，避免停在上一帧
+  const audioEl = getAudio()
+  if (audioEl) smoothTime.value = audioEl.currentTime
 }
 
 function attachPageListeners() {
@@ -264,12 +377,16 @@ function resetTrackState({ keepTrack = false } = {}) {
   }
 }
 
+// 切歌骨架最短展示时长
+const MIN_SKELETON_MS = 300
+
 async function loadSong(item, audioEl, gen) {
   audioEl.pause()
   capsuleClosing.value = false
   currentIndex.value = list.value.indexOf(item)
   currentItem.value = item
   resetTrackState({ keepTrack: true })
+  const startedAt = Date.now()
   isLoadingSong.value = true
   try {
     await loadLyrics(item, gen)
@@ -282,7 +399,11 @@ async function loadSong(item, audioEl, gen) {
       currentLyricIndices.value = []
     }
   } finally {
-    if (gen === _playGeneration) isLoadingSong.value = false
+    if (gen === _playGeneration) {
+      const rest = MIN_SKELETON_MS - (Date.now() - startedAt)
+      if (rest > 0) await new Promise(resolve => setTimeout(resolve, rest))
+      if (gen === _playGeneration) isLoadingSong.value = false
+    }
   }
   if (gen !== _playGeneration) return false
   audioEl.src = item.musicFull
@@ -300,12 +421,13 @@ async function playIndex(i, forcePlay = false) {
   if (!isSameTrack && !forcePlay) {
     const now = Date.now()
     if (now < _switchLockedUntil) return false
-    if (now - _lastSwitchAt < SWITCH_MIN_GAP) {
+    _recentSwitches = _recentSwitches.filter(t => now - t < SWITCH_WINDOW)
+    if (_recentSwitches.length >= SWITCH_LIMIT) {
       _switchLockedUntil = now + SWITCH_LOCK
       notification.show('不要频繁切歌，请稍后再试', 'warning', SWITCH_LOCK)
       return false
     }
-    _lastSwitchAt = now
+    _recentSwitches.push(now)
   }
   _targetIndex = i
   await ensureInfo(item)
@@ -381,7 +503,8 @@ function next(auto = false) {
   } else {
     idx = (base + 1) % list.value.length
   }
-  playIndex(idx)
+  // 自动切歌不受手动切歌限流影响
+  playIndex(idx, auto)
 }
 
 function togglePlayMode() {
@@ -420,7 +543,45 @@ function seek(time) {
   if (audioEl) {
     audioEl.currentTime = time
     currentTime.value = time
+    smoothTime.value = time
+    // 立即同步行号，长按上下句切歌时每次按键基于新行号前进
+    syncCurrentLyric(time)
   }
+}
+
+// 落在句首前一点会因音频帧对齐回到上一句，加一点偏移确保落进目标句内
+const SEEK_LINE_EPSILON = 0.1
+
+// 下一句歌词
+function seekForward() {
+  const audioEl = getAudio()
+  if (!audioEl || !duration.value) return
+  const groups = groupedLyrics.value
+  let newTime
+  if (groups.length) {
+    const nextIdx = currentLyricIndex.value + 1
+    newTime = nextIdx < groups.length
+      ? Math.min(groups[nextIdx].time + SEEK_LINE_EPSILON, duration.value)
+      : duration.value
+  } else {
+    newTime = Math.min(audioEl.currentTime + 5, duration.value)
+  }
+  seek(newTime)
+}
+
+// 上一句歌词
+function seekBackward() {
+  const audioEl = getAudio()
+  if (!audioEl) return
+  const groups = groupedLyrics.value
+  let newTime
+  if (groups.length) {
+    const prevIdx = currentLyricIndex.value - 1
+    newTime = prevIdx >= 0 ? groups[prevIdx].time + SEEK_LINE_EPSILON : 0
+  } else {
+    newTime = Math.max(audioEl.currentTime - 5, 0)
+  }
+  seek(newTime)
 }
 
 function downloadMusic() {
@@ -453,18 +614,20 @@ function closeCapsule() {
   capsuleClosing.value = true
   resetTrackState()
   duration.value = 0
+  smoothTime.value = 0
 }
 
 function cancelPendingPlay() {
   _playGeneration++
   _targetIndex = -1
-  _lastSwitchAt = 0
+  _recentSwitches = []
   _switchLockedUntil = 0
   isLoadingSong.value = false
 }
 
 function cleanup() {
   detachPageListeners()
+  stopSmoothTime()
 }
 
 export function useMusicPlayer() {
@@ -478,6 +641,7 @@ export function useMusicPlayer() {
     isLoadingSong,
     duration,
     currentTime,
+    smoothTime,
     lyrics,
     groupedLyrics,
     currentLyricIndex,
@@ -501,6 +665,8 @@ export function useMusicPlayer() {
     togglePlayMode,
     toggleMute,
     seek,
+    seekForward,
+    seekBackward,
     downloadMusic,
     closeCapsule,
     cancelPendingPlay,

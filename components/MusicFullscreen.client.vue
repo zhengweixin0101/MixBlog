@@ -2,7 +2,7 @@
   <transition name="fullscreen">
     <div
       v-if="visible && currentItem"
-      class="fixed inset-0 z-600 flex overflow-hidden select-none 2xl:px-80 bg-black"
+      class="fixed inset-0 z-600 flex overflow-hidden select-none 2xl:px-80 bg-black outline-none"
       tabindex="0"
       ref="containerEl"
     >
@@ -64,28 +64,47 @@
     </div>
 
     <!-- 歌词 -->
-    <div class="lyrics flex-1 overflow-y-auto py-78 text-center" ref="lyricsEl" tabindex="-1">
-      <div v-if="isLoadingSong && !lyrics?.length" class="mt-20 space-y-3 flex flex-col items-center">
-        <div v-for="n in 8" :key="n" class="w-64 h-10 rounded skeleton skeleton-on-dark"
-          :class="n === 1 ? 'w-48' : n === 4 ? 'w-56' : 'w-64'"></div>
+    <div class="lyrics flex-1 overflow-hidden px-6 py-78 text-center outline-none" ref="lyricsEl" tabindex="-1">
+      <div v-if="isLoadingSong" class="mt-8 space-y-5 flex flex-col items-center">
+        <div v-for="n in 12" :key="n" class="skeleton-text text-4 lg:text-5 2xl:text-6 flex items-center justify-center">
+          <div class="h-4.5 rounded skeleton skeleton-on-dark"
+            :class="n === 1 || n === 7 ? 'w-48' : n === 4 || n === 10 ? 'w-56' : 'w-64'"></div>
+        </div>
       </div>
       <div v-else-if="!lyrics?.length" class="mt-20">暂无歌词</div>
-      <div v-else class="space-y-5">
+      <div v-else class="space-y-5 fade-in-content">
         <div
           v-for="(line, i) in lyrics"
           :key="i"
+          v-memo="[line, currentLyricIndices.includes(i), currentLyricIndices.includes(i) ? smoothTime : 0]"
           :class="[
-            'lyric-line text-5 lg:text-6 2xl:text-7 transition-all duration-base',
+            'lyric-line text-4 lg:text-5 2xl:text-6',
             currentLyricIndices.includes(i)
-              ? 'current text-gradient font-semibold scale-130'
-              : 'text-white'
+              ? 'current font-semibold'
+              : 'text-white',
+            currentLyricIndices.includes(i) && !hasWords(line) ? 'text-gradient' : '',
+            hasWords(line) ? 'lyric-wordline' : ''
           ]"
-          :style="currentLyricIndices.includes(i) ? { filter: 'none' } : { filter: 'blur(1.5px)' }"
+          :style="lineStyle(line, i)"
         >
-          <template v-if="Array.isArray(line.text)">
+          <template v-if="hasWords(line)">
+            <span
+              v-for="(w, wi) in line.words"
+              :key="wi"
+              class="lyric-word"
+              :class="wordClass(line, wi, i)"
+              :style="wordStyle(line, wi, i)"
+            >{{ w.text }}</span>
+          </template>
+          <template v-else-if="Array.isArray(line.text)">
             <div v-for="(text, textIndex) in line.text" :key="textIndex" class="py-1">{{ text }}</div>
           </template>
           <template v-else>{{ line.text }}</template>
+          <div
+            v-for="(t, ti) in (line.translations || [])"
+            :key="'t' + ti"
+            class="lyric-translation text-3 lg:text-4 py-1 font-normal text-white opacity-70 [-webkit-text-fill-color:currentColor]"
+          >{{ t }}</div>
         </div>
       </div>
     </div>
@@ -98,8 +117,8 @@ import { ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useScrollLock } from '~/composables/useScrollLock'
 
 const {
-  currentItem, isPlaying, isLoadingSong, lyrics, currentLyricIndices, currentLyricIndex,
-  togglePlay, prev, next,
+  currentItem, isPlaying, isLoadingSong, lyrics, currentLyricIndices, currentLyricIndex, smoothTime,
+  togglePlay, prev, next, seekForward, seekBackward,
 } = useMusicPlayer()
 
 const visible = useState('showMusicFullscreen', () => false)
@@ -119,6 +138,45 @@ function close() {
 // 歌词滚动
 let scrollTimer = null
 
+function hasWords(line) {
+  return Array.isArray(line?.words) && line.words.length > 0
+}
+
+function lineStyle(line, i) {
+  const current = currentLyricIndices.value.includes(i)
+  if (!current) return { filter: 'blur(1.5px)' }
+  return { filter: 'none', transform: 'scale(1.12)' }
+}
+
+function wordClass(line, wi, lineIndex) {
+  if (!currentLyricIndices.value.includes(lineIndex)) return ''
+  const w = line.words[wi]
+  const now = smoothTime.value
+  if (now >= w.end) return 'word-past'
+  if (now >= w.time) return 'word-active'
+  return 'word-future'
+}
+
+// 单字内按进度逐渐高亮，已唱保持高亮
+function wordStyle(line, wi, lineIndex) {
+  const accent = 'var(--accent-2)'
+  const base = 'var(--on-status)'
+  if (!currentLyricIndices.value.includes(lineIndex)) {
+    return { backgroundImage: `linear-gradient(90deg, ${base} 0%, ${base} 100%)` }
+  }
+  const w = line.words[wi]
+  const now = smoothTime.value
+  let p
+  if (now >= w.end) p = 1
+  else if (now <= w.time) p = 0
+  else p = (now - w.time) / Math.max(w.duration, 0.001)
+  p = Math.min(Math.max(p, 0), 1)
+  const pct = (p * 100).toFixed(2) + '%'
+  return {
+    backgroundImage: `linear-gradient(90deg, ${accent} 0%, ${accent} ${pct}, ${base} ${pct}, ${base} 100%)`,
+  }
+}
+
 async function scrollLyrics() {
   const el = lyricsEl.value
   if (!el) return
@@ -128,10 +186,13 @@ async function scrollLyrics() {
   const cur = currentLines[0]
   const elRect = el.getBoundingClientRect()
   const curRect = cur.getBoundingClientRect()
-  const target = el.scrollTop + (curRect.top - elRect.top) - (el.clientHeight / 2 - cur.offsetHeight / 2)
+  const rawTarget = el.scrollTop + (curRect.top - elRect.top) - (el.clientHeight / 2 - cur.offsetHeight / 2)
+  const max = Math.max(el.scrollHeight - el.clientHeight, 0)
+  const target = Math.min(Math.max(rawTarget, 0), max)
   const start = el.scrollTop
   const distance = target - start
-  const dur = 700
+  if (Math.abs(distance) < 1) return
+  const dur = 380   // 与 .lyric-line 的缩放过渡同步
   const startTime = performance.now()
   if (scrollTimer) cancelAnimationFrame(scrollTimer)
   function animate(now) {
@@ -165,8 +226,10 @@ function handleKeydown(e) {
   if (!visible.value) return
   if (e.code === 'F11') { close(); return }
   if (e.code === 'Space') { e.preventDefault(); togglePlay(); return }
-  if (e.code === 'ArrowLeft') { e.preventDefault(); prev(); return }
-  if (e.code === 'ArrowRight') { e.preventDefault(); next(); return }
+  if (e.code === 'ArrowLeft') { e.preventDefault(); if (!e.repeat) prev(); return }
+  if (e.code === 'ArrowRight') { e.preventDefault(); if (!e.repeat) next(); return }
+  if (e.code === 'ArrowUp') { e.preventDefault(); seekBackward(); return }
+  if (e.code === 'ArrowDown') { e.preventDefault(); seekForward(); return }
 }
 
 function handleFullscreenChange() {
@@ -194,6 +257,9 @@ onBeforeUnmount(() => {
 }
 
 .lyrics {
+  /* 上下边缘渐隐 */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%);
   overflow: hidden;
   scrollbar-width: none;
   -ms-overflow-style: none;
@@ -202,6 +268,31 @@ onBeforeUnmount(() => {
 
 .lyrics::-webkit-scrollbar {
   display: none;
+}
+
+.lyric-line {
+  transform-origin: center;
+  transition:
+    transform 380ms var(--ease-out),
+    filter 140ms var(--ease-out),
+    color var(--dur-base) var(--ease-out);
+}
+
+/* 常驻合成层，避免缩放动画结束、图层销毁时文字重新栅格化跳动 */
+.lyric-line.current {
+  will-change: transform;
+}
+
+/* 逐字歌词 */
+.lyric-word {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  -webkit-background-clip: text;
+  background-size: 100% 100%;
+}
+.lyric-wordline {
+  background-image: none;
 }
 
 .fullscreen-enter-active {
