@@ -12,7 +12,7 @@
       <div
         v-for="toast in notification.state.toasts"
         :key="toast.id"
-        class="relative px-4 py-2 rounded-lg flex items-center justify-between min-w-50 min-h-10 max-w-[min(80vw,40rem)] overflow-hidden transition-all duration-base"
+        class="relative px-4 py-2 rounded-lg flex items-center justify-between min-w-50 min-h-10 max-w-[min(80vw,40rem)] overflow-hidden transition-all duration-base will-change-transform"
         :class="{
           'border border-line bg-overlay text-ink shadow-lg': toast.type === 'info',
           'bg-green-500 text-white': toast.type === 'success',
