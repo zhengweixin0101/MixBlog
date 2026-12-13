@@ -73,39 +73,16 @@
       </div>
       <div v-else-if="!lyrics?.length" class="mt-20">暂无歌词</div>
       <div v-else class="space-y-5 fade-in-content">
-        <div
+        <LyricLine
           v-for="(line, i) in lyrics"
           :key="i"
-          v-memo="[line, currentLyricIndices.includes(i), currentLyricIndices.includes(i) ? smoothTime : 0]"
-          :class="[
-            'lyric-line text-4 lg:text-5 2xl:text-6',
-            currentLyricIndices.includes(i)
-              ? 'current font-semibold'
-              : 'text-white',
-            currentLyricIndices.includes(i) && !hasWords(line) ? 'text-gradient' : '',
-            hasWords(line) ? 'lyric-wordline' : ''
-          ]"
-          :style="lineStyle(line, i)"
-        >
-          <template v-if="hasWords(line)">
-            <span
-              v-for="(w, wi) in line.words"
-              :key="wi"
-              class="lyric-word"
-              :class="wordClass(line, wi, i)"
-              :style="wordStyle(line, wi, i)"
-            >{{ w.text }}</span>
-          </template>
-          <template v-else-if="Array.isArray(line.text)">
-            <div v-for="(text, textIndex) in line.text" :key="textIndex" class="py-1">{{ text }}</div>
-          </template>
-          <template v-else>{{ line.text }}</template>
-          <div
-            v-for="(t, ti) in (line.translations || [])"
-            :key="'t' + ti"
-            class="lyric-translation text-3 lg:text-4 py-1 font-normal text-white opacity-70 [-webkit-text-fill-color:currentColor]"
-          >{{ t }}</div>
-        </div>
+          :line="line"
+          :active="currentLyricIndices.includes(i)"
+          :scale="1.12"
+          text-class="py-1"
+          translation-class="text-3 lg:text-4 py-1 text-white"
+          class="text-4 lg:text-5 2xl:text-6"
+        />
       </div>
     </div>
   </div>
@@ -117,7 +94,7 @@ import { ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useScrollLock } from '~/composables/useScrollLock'
 
 const {
-  currentItem, isPlaying, isLoadingSong, lyrics, currentLyricIndices, currentLyricIndex, smoothTime,
+  currentItem, isPlaying, isLoadingSong, lyrics, currentLyricIndices, currentLyricIndex,
   togglePlay, prev, next, seekForward, seekBackward,
 } = useMusicPlayer()
 
@@ -137,45 +114,6 @@ function close() {
 
 // 歌词滚动
 let scrollTimer = null
-
-function hasWords(line) {
-  return Array.isArray(line?.words) && line.words.length > 0
-}
-
-function lineStyle(line, i) {
-  const current = currentLyricIndices.value.includes(i)
-  if (!current) return { filter: 'blur(1.5px)' }
-  return { filter: 'none', transform: 'scale(1.12)' }
-}
-
-function wordClass(line, wi, lineIndex) {
-  if (!currentLyricIndices.value.includes(lineIndex)) return ''
-  const w = line.words[wi]
-  const now = smoothTime.value
-  if (now >= w.end) return 'word-past'
-  if (now >= w.time) return 'word-active'
-  return 'word-future'
-}
-
-// 单字内按进度逐渐高亮，已唱保持高亮
-function wordStyle(line, wi, lineIndex) {
-  const accent = 'var(--accent-2)'
-  const base = 'var(--on-status)'
-  if (!currentLyricIndices.value.includes(lineIndex)) {
-    return { backgroundImage: `linear-gradient(90deg, ${base} 0%, ${base} 100%)` }
-  }
-  const w = line.words[wi]
-  const now = smoothTime.value
-  let p
-  if (now >= w.end) p = 1
-  else if (now <= w.time) p = 0
-  else p = (now - w.time) / Math.max(w.duration, 0.001)
-  p = Math.min(Math.max(p, 0), 1)
-  const pct = (p * 100).toFixed(2) + '%'
-  return {
-    backgroundImage: `linear-gradient(90deg, ${accent} 0%, ${accent} ${pct}, ${base} ${pct}, ${base} 100%)`,
-  }
-}
 
 async function scrollLyrics() {
   const el = lyricsEl.value
@@ -257,6 +195,9 @@ onBeforeUnmount(() => {
 }
 
 .lyrics {
+  /* 逐字歌词取色 */
+  --lyric-accent: var(--accent-2);
+  --lyric-base: var(--on-status);
   /* 上下边缘渐隐 */
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%);
   mask-image: linear-gradient(to bottom, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%);
@@ -268,31 +209,6 @@ onBeforeUnmount(() => {
 
 .lyrics::-webkit-scrollbar {
   display: none;
-}
-
-.lyric-line {
-  transform-origin: center;
-  transition:
-    transform 380ms var(--ease-out),
-    filter 140ms var(--ease-out),
-    color var(--dur-base) var(--ease-out);
-}
-
-/* 常驻合成层，避免缩放动画结束、图层销毁时文字重新栅格化跳动 */
-.lyric-line.current {
-  will-change: transform;
-}
-
-/* 逐字歌词 */
-.lyric-word {
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-  -webkit-background-clip: text;
-  background-size: 100% 100%;
-}
-.lyric-wordline {
-  background-image: none;
 }
 
 .fullscreen-enter-active {
