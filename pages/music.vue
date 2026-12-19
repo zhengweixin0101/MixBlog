@@ -248,9 +248,12 @@
           </button>
 
           <button
-            v-if="currentItem?.musicFull"
+            :disabled="!currentItem?.musicFull"
             @click="downloadMusic"
-            class="text-ink hover:opacity-50 dark:hover:opacity-100 dark:hover:text-accent appearance-none bg-transparent border-none cursor-pointer transition-all"
+            :class="currentItem?.musicFull
+              ? 'text-ink hover:opacity-50 dark:hover:opacity-100 dark:hover:text-accent cursor-pointer'
+              : 'text-ink-subtle cursor-not-allowed'"
+            class="appearance-none bg-transparent border-none transition-all"
           >
             <AppIcon name="download" class="text-lg" />
           </button>
