@@ -389,6 +389,10 @@ function getProgressTrackStyle(value = progressPercent.value) {
 }
 
 watch(currentTime, (v) => { if (!isSeeking.value) seekValue.value = v })
+// 切歌立即清空进度条
+watch(isLoadingSong, (loading) => {
+  if (loading && !isSeeking.value) seekValue.value = 0
+})
 
 async function playIndex(i, forcePlay = false) {
   const switched = await sharedPlayIndex(i, forcePlay)

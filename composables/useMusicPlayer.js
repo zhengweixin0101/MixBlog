@@ -299,6 +299,7 @@ function syncCurrentLyric(time) {
 function onTimeUpdate() {
   const audioEl = getAudio()
   if (!audioEl) return
+  if (isLoadingSong.value) return
   currentTime.value = audioEl.currentTime
   // seek 进行中 timeupdate 可能带旧时间，会把刚同步的行号拉回去
   if (audioEl.seeking) return
@@ -367,6 +368,7 @@ function detachPageListeners() {
 
 function resetTrackState({ keepTrack = false } = {}) {
   currentTime.value = 0
+  duration.value = 0
   currentLyricIndex.value = -1
   currentLyricIndices.value = []
   lyrics.value = []
@@ -613,7 +615,6 @@ function closeCapsule() {
   if (_lyricsAbort) { _lyricsAbort.abort(); _lyricsAbort = null }
   capsuleClosing.value = true
   resetTrackState()
-  duration.value = 0
   smoothTime.value = 0
 }
 
