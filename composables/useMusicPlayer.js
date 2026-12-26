@@ -1,7 +1,14 @@
 import { ref } from 'vue'
 import { musicConfig } from '../siteConfig/music'
 import { useNotification } from './useNotification'
-import { parseMbin, convertLyricsJson } from '../utils/musicMeta'
+import { parseMbin, convertLyricsJson, bytesToDataUrl } from '../utils/musicMeta'
+import {
+  installMediaSessionHandlers,
+  setMediaSessionMetadata,
+  setMediaSessionPlaybackState,
+  setMediaSessionPosition,
+  clearMediaSession,
+} from '../utils/mediaSession'
 
 const notification = useNotification()
 
@@ -93,6 +100,7 @@ let _onLyricChange = null
 let _playGeneration = 0
 let _targetIndex = -1
 let _lyricsAbort = null
+let _lastPositionSync = 0
 // 切歌限流：3 秒内最多切 3 次
 const SWITCH_WINDOW = 3000
 const SWITCH_LIMIT = 3
@@ -108,6 +116,35 @@ function getAudio() {
     _audio.autoplay = false
   }
   return _audio
+}
+
+function syncMediaSessionMetadata() {
+  const item = currentItem.value
+  if (!item) {
+    clearMediaSession()
+    return
+  }
+  const audioEl = getAudio()
+  if (audioEl && item.title) audioEl.title = item.title
+  setMediaSessionMetadata({
+    title: item.title,
+    artist: item.artist,
+    album: item.album,
+    artwork: item.coverDataUrl || '',
+  })
+}
+
+function syncMediaSessionPosition(force = false) {
+  const audioEl = getAudio()
+  if (!audioEl || !currentItem.value) return
+  const now = Date.now()
+  if (!force && now - _lastPositionSync < 1000) return
+  _lastPositionSync = now
+  setMediaSessionPosition({
+    duration: Number.isFinite(audioEl.duration) ? audioEl.duration : duration.value,
+    position: audioEl.currentTime,
+    playbackRate: audioEl.playbackRate,
+  })
 }
 
 // 与后台一致的 key 派生：artist 存在则 `${title}-${artist}`，再替换斜杠并 trim
@@ -147,6 +184,7 @@ async function loadList() {
       album: String(item?.album || ''),
       updatedAt: item?.updatedAt || '',
       coverBlobUrl: '',
+      coverDataUrl: '',
     }))
   } catch (e) {
     error.value = e.message || String(e)
@@ -200,6 +238,8 @@ function applyCachedMeta(item, meta) {
   lyrics.value = meta.lyrics
   buildGroupedLyrics()
   item.coverBlobUrl = meta.coverBlobUrl || ''
+  item.coverDataUrl = meta.coverDataUrl || ''
+  if (currentItem.value === item) syncMediaSessionMetadata()
 }
 
 // 读取 BIN 并解析成 { lyrics, coverBlobUrl }
@@ -214,11 +254,14 @@ async function fetchBinMeta(item, signal) {
     const jsonLyrics = parsed.lyric ? convertLyricsJson(parsed.lyric) : []
     const lyrics = jsonLyrics.length ? jsonLyrics : parseLRC(parsed.lyricText)
     let coverBlobUrl = ''
+    let coverDataUrl = ''
     if (parsed.cover?.bytes?.length) {
-      const blob = new Blob([parsed.cover.bytes], { type: parsed.cover.mime || 'image/jpeg' })
+      const mime = parsed.cover.mime || 'image/jpeg'
+      const blob = new Blob([parsed.cover.bytes], { type: mime })
       coverBlobUrl = URL.createObjectURL(blob)
+      coverDataUrl = bytesToDataUrl(parsed.cover.bytes, mime)
     }
-    return { lyrics, coverBlobUrl }
+    return { lyrics, coverBlobUrl, coverDataUrl }
   } catch {
     return null
   }
@@ -249,6 +292,8 @@ async function loadLyrics(item, gen = null) {
     lyrics.value = []
     buildGroupedLyrics()
     item.coverBlobUrl = ''
+    item.coverDataUrl = ''
+    if (currentItem.value === item) syncMediaSessionMetadata()
     return false
   }
 
@@ -296,11 +341,25 @@ function syncCurrentLyric(time) {
   }
 }
 
+function onPlay() {
+  startSmoothTime()
+  syncMediaSessionMetadata()
+  setMediaSessionPlaybackState('playing')
+  syncMediaSessionPosition(true)
+}
+
+function onPause() {
+  stopSmoothTime()
+  setMediaSessionPlaybackState('paused')
+  syncMediaSessionPosition(true)
+}
+
 function onTimeUpdate() {
   const audioEl = getAudio()
   if (!audioEl) return
   if (isLoadingSong.value) return
   currentTime.value = audioEl.currentTime
+  syncMediaSessionPosition()
   // seek 进行中 timeupdate 可能带旧时间，会把刚同步的行号拉回去
   if (audioEl.seeking) return
   syncCurrentLyric(audioEl.currentTime)
@@ -310,6 +369,10 @@ function onLoadedMetadata() {
   const audioEl = getAudio()
   if (!audioEl) return
   duration.value = audioEl.duration || 0
+}
+
+function onMediaSessionLoadedMetadata() {
+  syncMediaSessionPosition(true)
 }
 
 function onEnded() {
@@ -322,10 +385,22 @@ function attachPermanentListeners() {
   if (!_permanentListenersAttached) {
     _permanentListenersAttached = true
     audioEl.addEventListener('timeupdate', onTimeUpdate)
+    audioEl.addEventListener('loadedmetadata', onMediaSessionLoadedMetadata)
     audioEl.addEventListener('ended', onEnded)
-    audioEl.addEventListener('play', startSmoothTime)
-    audioEl.addEventListener('pause', stopSmoothTime)
+    audioEl.addEventListener('play', onPlay)
+    audioEl.addEventListener('pause', onPause)
     audioEl.addEventListener('ended', stopSmoothTime)
+    installMediaSessionHandlers({
+      play: resumePlay,
+      pause: pauseSilently,
+      previoustrack: prev,
+      nexttrack: () => next(),
+      seekto: (details) => {
+        if (Number.isFinite(details?.seekTime)) seek(details.seekTime)
+      },
+      seekbackward: (details) => seekByOffset(-(Number(details?.seekOffset) || 10)),
+      seekforward: (details) => seekByOffset(Number(details?.seekOffset) || 10),
+    })
   }
   // 页面重挂载时若仍在播放，恢复逐字进度循环
   if (!audioEl.paused) startSmoothTime()
@@ -376,6 +451,7 @@ function resetTrackState({ keepTrack = false } = {}) {
   if (!keepTrack) {
     currentItem.value = null
     currentIndex.value = -1
+    clearMediaSession()
   }
 }
 
@@ -388,6 +464,8 @@ async function loadSong(item, audioEl, gen) {
   currentIndex.value = list.value.indexOf(item)
   currentItem.value = item
   resetTrackState({ keepTrack: true })
+  syncMediaSessionMetadata()
+  setMediaSessionPlaybackState('paused')
   const startedAt = Date.now()
   isLoadingSong.value = true
   try {
@@ -456,11 +534,19 @@ async function playIndex(i, forcePlay = false) {
   return true
 }
 
+function resumePlay() {
+  const audioEl = getAudio()
+  if (!audioEl || !currentItem.value) return
+  if (audioEl.paused) {
+    audioEl.play().then(() => { isPlaying.value = true; isUserPaused.value = false }).catch(() => {})
+  }
+}
+
 function togglePlay() {
   const audioEl = getAudio()
   if (!audioEl) return
   if (audioEl.paused) {
-    audioEl.play().then(() => { isPlaying.value = true; isUserPaused.value = false }).catch(() => {})
+    resumePlay()
   } else {
     audioEl.pause()
     isPlaying.value = false
@@ -548,7 +634,15 @@ function seek(time) {
     smoothTime.value = time
     // 立即同步行号，长按上下句切歌时每次按键基于新行号前进
     syncCurrentLyric(time)
+    syncMediaSessionPosition(true)
   }
+}
+
+function seekByOffset(delta) {
+  const audioEl = getAudio()
+  if (!audioEl || !currentItem.value) return
+  const max = Number.isFinite(audioEl.duration) ? audioEl.duration : (duration.value || Infinity)
+  seek(Math.max(0, Math.min(audioEl.currentTime + delta, max)))
 }
 
 // 落在句首前一点会因音频帧对齐回到上一句，加一点偏移确保落进目标句内

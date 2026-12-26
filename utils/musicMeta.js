@@ -15,6 +15,16 @@ export function detectImageMime(bytes) {
   return ''
 }
 
+export function bytesToDataUrl(bytes, mime) {
+  if (!bytes || !bytes.length) return ''
+  const chunk = 0x8000
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk))
+  }
+  return `data:${mime || 'image/jpeg'};base64,${btoa(binary)}`
+}
+
 async function gunzip(bytes) {
   if (typeof DecompressionStream === 'undefined') throw new Error('DecompressionStream unsupported')
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
