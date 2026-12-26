@@ -110,7 +110,7 @@ onBeforeUnmount(() => {
       <div
         class="relative mx-auto flex items-center gap-2 justify-between md:justify-start
                w-full
-               px-3
+               px-1 md:px-3
                max-w-[95vw] sm:max-w-[90vw] md:max-w-[85vw] lg:max-w-[90vw] xl:max-w-[80vw] 2xl:max-w-[55vw]"
       >
       <!-- 窄屏左侧按钮-->
@@ -174,42 +174,42 @@ onBeforeUnmount(() => {
         </client-only>
       </button>
       </div>
+
+      <!-- 二级菜单 -->
+      <Transition name="fade-slide">
+        <div
+          v-if="isMenuOpen"
+          ref="menuRef"
+          id="mobile-menu"
+          class="md:hidden absolute top-full left-1 w-1/4 min-w-[160px] mt-3
+                 rounded-xl shadow-lg border border-line bg-overlay
+                 z-90 overflow-hidden"
+        >
+          <ul class="flex flex-col divide-y divide-line">
+            <li
+              v-for="(item, index) in siteConfig.navItems"
+              :key="'mobile-' + index"
+              @click="isMenuOpen = false"
+            >
+              <NuxtLink
+                draggable="false"
+                :to="item.href"
+                class="flex items-center px-4 py-3 text-sm font-medium no-underline transition-colors duration-base"
+                :class="
+                  isActive(item)
+                    ? 'bg-accent-soft text-accent-text'
+                    : 'text-ink-muted hover:text-accent-text hover:bg-surface-2'
+                "
+              >
+                <AppIcon :name="item.icon" class="mr-2 text-base" />
+                <span>{{ item.label }}</span>
+              </NuxtLink>
+            </li>
+          </ul>
+        </div>
+      </Transition>
       </div>
     </div>
-
-    <!-- 二级菜单 -->
-    <Transition name="fade-slide">
-      <div
-        v-if="isMenuOpen"
-        ref="menuRef"
-        id="mobile-menu"
-        class="md:hidden fixed top-[68px] left-4 w-1/4 min-w-[160px] mt-1
-               rounded-xl shadow-lg border border-line bg-overlay
-               z-90 overflow-hidden"
-      >
-        <ul class="flex flex-col divide-y divide-line">
-          <li
-            v-for="(item, index) in siteConfig.navItems"
-            :key="'mobile-' + index"
-            @click="isMenuOpen = false"
-          >
-            <NuxtLink
-              draggable="false"
-              :to="item.href"
-              class="flex items-center px-4 py-3 text-sm font-medium no-underline transition-colors duration-base"
-              :class="
-                isActive(item)
-                  ? 'bg-accent-soft text-accent-text'
-                  : 'text-ink-muted hover:text-accent-text hover:bg-surface-2'
-              "
-            >
-              <AppIcon :name="item.icon" class="mr-2 text-base" />
-              <span>{{ item.label }}</span>
-            </NuxtLink>
-          </li>
-        </ul>
-      </div>
-    </Transition>
   </header>
 </template>
 
